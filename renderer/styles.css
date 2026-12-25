@@ -1814,6 +1814,15 @@ body.closing { opacity: 0; }
 .settings-row label { color: #cad5e6; font-size: 12px; }
 .quest-monitor { margin-top: 16px; }
 
+.extra-paths { margin: -4px 0 18px 26px; padding: 12px 14px; background: #0f1520; border: 1px solid #243047; border-radius: 12px; }
+.extra-paths[hidden] { display: none; }
+.extra-paths-title { color: var(--gold); font-size: 11px; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase; }
+.extra-paths-title span { color: var(--muted); text-transform: none; letter-spacing: 0; font-weight: 400; }
+.extra-paths-note { color: var(--muted); font-size: 11px; line-height: 1.5; margin: 6px 0 10px; }
+.extra-paths-list { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; }
+.extra-paths-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-family: Consolas, monospace; font-size: 11px; color: #d5deec; word-break: break-all; }
+.extra-paths-list li.launch-note { font-family: inherit; color: var(--muted); }
+
 /* ================= Process monitor window ================= */
 .mon-spark { width: 100%; height: 110px; display: block; background: #0d131d; border: 1px solid #1d2638; border-radius: 10px; }
 .mon-spark polyline { fill: none; stroke: var(--gold); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }

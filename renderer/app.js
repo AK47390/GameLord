@@ -1059,6 +1059,8 @@ function openEditor(mode, id = null) {
   $('editNotes').value = game ? game.notes : '';
   $('editHidden').checked = game ? game.hidden : false;
   $('editLauncher').checked = game ? Boolean(game.launcher) : false;
+  editState.extraPaths = game && Array.isArray(game.extraPaths) ? game.extraPaths.slice() : [];
+  syncExtraPaths();
   editState.pfpPreview = game && game.pfpUrl ? game.pfpUrl : null;
   editState.bgPreview = game && game.backgroundUrl ? game.backgroundUrl : null;
   editState.bgFocus = { ...DEFAULT_FOCUS, ...(game ? game.bgFocus : {}) };
@@ -1160,6 +1162,7 @@ async function submitEditor(event) {
     notes: $('editNotes').value.trim(),
     hidden: $('editHidden').checked,
     launcher: $('editLauncher').checked,
+    extraPaths: $('editLauncher').checked ? editState.extraPaths.slice() : [],
     bgFocus: editState.bgFocus,
     pfpFocus: editState.pfpFocus
   };
@@ -1377,6 +1380,44 @@ $('pickExe').addEventListener('click', async () => {
   previewRefresh();
 });
 $('pickPfp').addEventListener('click', () => pickImageInto('pfp'));
+
+/* ---------- extra paths for launcher games ---------- */
+const MAX_EXTRA_PATHS_UI = 5;
+
+function renderExtraPaths() {
+  const list = $('extraPathsList');
+  list.innerHTML = editState.extraPaths.length
+    ? editState.extraPaths.map((p, i) => `<li><span>${esc(p)}</span>
+        <button type="button" class="secondary-button" data-remove="${i}" aria-label="Remove ${esc(p)}">Remove</button></li>`).join('')
+    : '<li class="launch-note">No extra folders yet.</li>';
+  $('addExtraPath').disabled = editState.extraPaths.length >= MAX_EXTRA_PATHS_UI;
+}
+
+/** The section appears only when the game starts through a launcher. */
+function syncExtraPaths() {
+  $('extraPathsBlock').hidden = !$('editLauncher').checked;
+  renderExtraPaths();
+}
+
+$('editLauncher').addEventListener('change', syncExtraPaths);
+$('addExtraPath').addEventListener('click', async () => {
+  if (editState.extraPaths.length >= MAX_EXTRA_PATHS_UI) return;
+  const p = await api.pickFolder();
+  if (!p) return;
+  // A whole drive would make every program on it count as the game.
+  if (/^[a-zA-Z]:[\\/]?$/.test(p)) {
+    showToast('A whole drive is too broad. Choose the folder the game uses.');
+    return;
+  }
+  if (!editState.extraPaths.some((x) => x.toLowerCase() === p.toLowerCase())) editState.extraPaths.push(p);
+  renderExtraPaths();
+});
+$('extraPathsList').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-remove]');
+  if (!btn) return;
+  editState.extraPaths.splice(Number(btn.dataset.remove), 1);
+  renderExtraPaths();
+});
 $('pickBg').addEventListener('click', () => pickImageInto('bg'));
 $('clearImages').addEventListener('click', clearImages);
 $('useExeIcon').addEventListener('click', useExeIcon);

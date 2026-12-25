@@ -347,6 +347,12 @@
             <input type="checkbox" id="editLauncher">
             <span>Starts through a launcher <small>(for example Kuro Games, Steam or Epic). Recording then waits for the game to start after the launcher closes. Leave off for games you start directly.</small></span>
           </label>
+          <div class="extra-paths" id="extraPathsBlock" hidden>
+            <div class="extra-paths-title">Extra paths <span>(optional)</span></div>
+            <p class="extra-paths-note">The launcher's own folder is always watched. If the game's files live in another folder, for example <em>Wuthering Waves Game</em>, add it here. Every program in each folder is watched while the game runs.</p>
+            <ul class="extra-paths-list" id="extraPathsList" aria-label="Extra paths"></ul>
+            <button type="button" class="secondary-button" id="addExtraPath">Add folder…</button>
+          </div>
           <label class="check-row" for="editHidden">
             <input type="checkbox" id="editHidden">
             <span>Hide in Vault <small>(moves the game behind your PIN)</small></span>

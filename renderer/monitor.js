@@ -95,7 +95,10 @@ function render(s) {
 
   const phase = PHASE[s.phase] || PHASE.running;
   $('monTitle').textContent = s.title || 'Game session';
-  $('monFolder').textContent = s.folder ? `Folder: ${s.folder}` : '';
+  const folders = Array.isArray(s.folders) && s.folders.length ? s.folders : (s.folder ? [s.folder] : []);
+  $('monFolder').textContent = folders.length
+    ? `${folders.length > 1 ? 'Folders' : 'Folder'}: ${folders.join('  +  ')}`
+    : '';
   $('monPhase').textContent = phase.label;
   $('monPhase').className = `quest-badge ${phase.badge}`;
   $('monSaves').textContent = String((s.checkpoints || []).length);

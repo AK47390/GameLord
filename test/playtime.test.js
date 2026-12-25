@@ -283,7 +283,7 @@ test('a launcher game counts a hidden-path program whose name is in the game fol
     { pid: 301, name: 'Protected-Game.exe', path: '', memMB: 800, cpuTicks: 0, created: 0 }
   ]);
   assert.equal(phase, 'running');
-  assert.ok(snap.events.some((e) => e.text === 'Watching 1 program in the game folder'), 'only .exe files are counted');
+  assert.ok(snap.events.some((e) => e.text === 'Watching 1 program in 1 folder'), 'only .exe files are counted');
 });
 
 test('a program with the same name outside the game folder is not counted', async () => {
@@ -327,4 +327,65 @@ test('the monitor snapshot carries the live CPU samples while a game is running'
   const last = snap.samples[snap.samples.length - 1];
   assert.equal(typeof last.cpu, 'number');
   assert.equal(last.memMB, 800);
+});
+
+/* ---------- extra paths: the launcher and the game in different folders ---------- */
+
+async function runSplitInstall(launcher, extraPaths) {
+  const launcherDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gl-launcher-'));
+  const gameDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gl-gamefiles-'));
+  const exe = path.join(launcherDir, 'Launcher.bat');
+  fs.writeFileSync(exe, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  fs.mkdirSync(path.join(gameDir, 'Client', 'Binaries', 'Win64'), { recursive: true });
+  fs.writeFileSync(path.join(gameDir, 'Client', 'Binaries', 'Win64', 'Client-Win64-Shipping.exe'), '');
+  const gamePath = path.join(gameDir, 'Client', 'Binaries', 'Win64', 'Client-Win64-Shipping.exe');
+  const extras = extraPaths ? [gameDir] : [];
+
+  let fakeNow = Date.now();
+  const realNow = Date.now;
+  Date.now = () => fakeNow;
+  let procs = [];
+  playtime.setProcessLister((cb) => cb(null, procs, 0));
+  const phases = [];
+  playtime.setNotifier((channel, payload) => { if (channel === 'playtime-phase') phases.push(payload.phase); });
+  assert.equal(playtime.launch({ id: 'split', installPath: exe, launcher, extraPaths: extras }).launched, true);
+  await new Promise((resolve) => {
+    const wait = setInterval(() => { const x = playtime.getActiveSession(); if (!x || x.phase !== 'running') { clearInterval(wait); resolve(); } }, 20);
+  });
+  fakeNow += 60_000;
+  procs = [{ pid: 501, name: 'Client-Win64-Shipping.exe', path: gamePath, memMB: 2100, cpuTicks: 0, created: fakeNow - 600_000 }];
+  playtime.pollNow();
+  const session = playtime.getActiveSession();
+  const snap = session ? playtime.monitorSnapshot() : null;
+  const phase = session ? session.phase : 'ended';
+  playtime.stopAndSave();
+  Date.now = realNow;
+  fs.rmSync(launcherDir, { recursive: true, force: true });
+  fs.rmSync(gameDir, { recursive: true, force: true });
+  return { phase, snap };
+}
+
+test('with an extra path, the game in another folder is counted as running', async () => {
+  const { phase, snap } = await runSplitInstall(true, true);
+  assert.equal(phase, 'running');
+  assert.equal(snap.folders.length, 2, 'both folders are watched');
+  assert.ok(snap.events.some((e) => e.text === 'Watching 1 program in 2 folders'));
+});
+
+test('without an extra path, the same game in another folder is not counted', async () => {
+  const { phase } = await runSplitInstall(true, false);
+  assert.notEqual(phase, 'running');
+});
+
+test('extra paths are ignored for a game that is not a launcher game', async () => {
+  const { phase, snap } = await runSplitInstall(false, true);
+  assert.notEqual(phase, 'running');
+  assert.equal(snap, null);
+});
+
+test('extra paths are cleaned up: drive roots, duplicates and relative paths are dropped', () => {
+  const { sanitizeExtraPaths } = require('../src/library.js');
+  assert.deepEqual(sanitizeExtraPaths(['D:\\Games\\WW\\', 'd:\\games\\ww', 'C:\\', 'relative\\x']), ['D:\\Games\\WW']);
+  assert.equal(sanitizeExtraPaths(['D:\\a', 'D:\\b', 'D:\\c', 'D:\\d', 'D:\\e', 'D:\\f']).length, 5, 'at most five');
+  assert.deepEqual(sanitizeExtraPaths('not a list'), []);
 });

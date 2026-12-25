@@ -216,6 +216,7 @@ function monitorSnapshot() {
     phase: l.phase,
     exeName: l.exeName || '',
     folder: l.dir,
+    folders: l.watchDirs.slice(),
     startedAt: l.start,
     elapsedSeconds: Math.floor((now - l.start) / 1000),
     launchedAlive: l.childAlive,
@@ -287,8 +288,10 @@ function tick() {
     // Launcher games: every .exe found in the game folder at launch counts. A hidden-path process
     // counts by its file name. A visible path must still be inside the folder, so a same-named
     // program elsewhere is ignored.
-    const isWatchedName = (p) => launch.watchNames.has(p.name.toLowerCase()) && (!p.path || isUnder(p.path, launch.dir));
-    const under = all.filter((p) => isLaunched(p) || isUnder(p.path, launch.dir) || isForegroundGame(p) || isWatchedName(p));
+    // "The game folders" are the launcher's folder plus any extra paths the user added for this game.
+    const inGameFolders = (p) => launch.watchDirs.some((d) => isUnder(p.path, d));
+    const isWatchedName = (p) => launch.watchNames.has(p.name.toLowerCase()) && (!p.path || inGameFolders(p));
+    const under = all.filter((p) => isLaunched(p) || inGameFolders(p) || isForegroundGame(p) || isWatchedName(p));
     const gameProcs = under.filter((p) => !isLaunched(p));
     const gameRunning = gameProcs.length > 0;
     const frontGame = gameProcs.find((p) => p.pid === fg);
@@ -386,10 +389,16 @@ function launch(game) {
   };
   activeLaunch = l;
   addEvent(`Started ${l.exeName || game.installPath}`);
+  l.watchDirs = [l.dir];
   if (game.launcher) {
-    // Read the folder once, when the game starts. Every program found there is watched for the session.
-    l.watchNames = new Set(listFolderExecutables(l.dir));
-    addEvent(`Watching ${l.watchNames.size} program${l.watchNames.size === 1 ? '' : 's'} in the game folder`);
+    // The launcher's folder, plus the extra paths the user added for this game (where the game's files live).
+    for (const extra of (Array.isArray(game.extraPaths) ? game.extraPaths : [])) {
+      if (!l.watchDirs.some((d) => d.toLowerCase() === extra.toLowerCase())) l.watchDirs.push(extra);
+    }
+    // Read the folders once, when the game starts. Every program found there is watched for the session.
+    l.watchNames = new Set(l.watchDirs.flatMap((d) => listFolderExecutables(d)));
+    const folders = l.watchDirs.length;
+    addEvent(`Watching ${l.watchNames.size} program${l.watchNames.size === 1 ? '' : 's'} in ${folders} folder${folders === 1 ? '' : 's'}`);
   }
   l.timer = setInterval(() => {
     checkpoint();
