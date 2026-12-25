@@ -10,12 +10,15 @@
 //    (HoYoPlay, for example) stay open for minutes first. For those games the session stays open
 //    ("Following launcher") until a game process appears. It ends once the game has been gone for
 //    a while, or if no game appears within the hand-off wait.
+//  - For a launcher game, every .exe in the game folder is read once at launch and watched for the
+//    whole session, so a game whose path is hidden is still found by its file name.
 //  - Only time while something is running is recorded.
 
 const path = require('path');
 const fs = require('fs');
 const { spawn, execFile } = require('child_process');
 const { dateKey, saveGame, byId } = require('./library');
+const { listFolderExecutables } = require('./scan');
 
 const CHECKPOINT_MS = 60 * 1000;      // save progress this often while a game runs
 const POLL_MS = 5 * 1000;             // how often Windows is asked for the process list
@@ -249,7 +252,11 @@ function tick() {
     // A game whose path is hidden (anti-cheat often hides it) is recognised when it is the window in
     // front and started after this session did. Such a process cannot be matched by folder.
     const isForegroundGame = (p) => p.pid === fg && !p.path && p.created >= launch.start - 5000;
-    const under = all.filter((p) => isLaunched(p) || isUnder(p.path, launch.dir) || isForegroundGame(p));
+    // Launcher games: every .exe found in the game folder at launch counts. A hidden-path process
+    // counts by its file name. A visible path must still be inside the folder, so a same-named
+    // program elsewhere is ignored.
+    const isWatchedName = (p) => launch.watchNames.has(p.name.toLowerCase()) && (!p.path || isUnder(p.path, launch.dir));
+    const under = all.filter((p) => isLaunched(p) || isUnder(p.path, launch.dir) || isForegroundGame(p) || isWatchedName(p));
     const gameProcs = under.filter((p) => !isLaunched(p));
     const gameRunning = gameProcs.length > 0;
     const frontGame = gameProcs.find((p) => p.pid === fg);
@@ -316,6 +323,7 @@ function launch(game) {
     exeName: isScript ? null : path.basename(game.installPath),
     launcher: Boolean(game.launcher),
     childPid: child.pid,
+    watchNames: new Set(),
     childAlive: true,
     exitedAt: 0,
     quick: false,
@@ -336,6 +344,11 @@ function launch(game) {
   };
   activeLaunch = l;
   addEvent(`Started ${l.exeName || game.installPath}`);
+  if (game.launcher) {
+    // Read the folder once, when the game starts. Every program found there is watched for the session.
+    l.watchNames = new Set(listFolderExecutables(l.dir));
+    addEvent(`Watching ${l.watchNames.size} program${l.watchNames.size === 1 ? '' : 's'} in the game folder`);
+  }
   l.timer = setInterval(() => {
     checkpoint();
     notify('playtime-saved', game.id);

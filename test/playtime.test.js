@@ -246,3 +246,56 @@ test('a visible app in front outside the game folder is never counted as the gam
   playtime.stopAndSave();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+/* ---------- launcher games watch the whole game folder ---------- */
+
+async function runSessionWithFolder(launcher, procsFor) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gl-folder-'));
+  const exe = path.join(dir, 'launcher.bat');
+  fs.writeFileSync(exe, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  fs.mkdirSync(path.join(dir, 'Game'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'Game', 'Protected-Game.exe'), '');
+  let fakeNow = Date.now();
+  const realNow = Date.now;
+  Date.now = () => fakeNow;
+  let procs = [];
+  playtime.setProcessLister((cb) => cb(null, procs, 0));
+  const phases = [];
+  playtime.setNotifier((channel, payload) => { if (channel === 'playtime-phase') phases.push(payload.phase); });
+  assert.equal(playtime.launch({ id: 'folder-' + launcher, installPath: exe, launcher }).launched, true);
+  await new Promise((resolve) => {
+    const wait = setInterval(() => { const x = playtime.getActiveSession(); if (!x || x.phase !== 'running') { clearInterval(wait); resolve(); } }, 20);
+  });
+  fakeNow += 60_000;
+  procs = procsFor(dir, fakeNow);
+  playtime.pollNow();
+  const session = playtime.getActiveSession();
+  const phase = session ? session.phase : 'ended';
+  const snap = session ? playtime.monitorSnapshot() : { events: [] };
+  playtime.stopAndSave();
+  Date.now = realNow;
+  fs.rmSync(dir, { recursive: true, force: true });
+  return { phase, snap };
+}
+
+test('a launcher game counts a hidden-path program whose name is in the game folder', async () => {
+  const { phase, snap } = await runSessionWithFolder(true, () => [
+    { pid: 301, name: 'Protected-Game.exe', path: '', memMB: 800, cpuTicks: 0, created: 0 }
+  ]);
+  assert.equal(phase, 'running');
+  assert.ok(snap.events.some((e) => e.text === 'Watching 1 program in the game folder'), 'only .exe files are counted');
+});
+
+test('a program with the same name outside the game folder is not counted', async () => {
+  const { phase } = await runSessionWithFolder(true, () => [
+    { pid: 302, name: 'Protected-Game.exe', path: 'C:\\Elsewhere\\Protected-Game.exe', memMB: 800, cpuTicks: 0, created: 0 }
+  ]);
+  assert.notEqual(phase, 'running');
+});
+
+test('a game that is not a launcher game does not use the folder watch', async () => {
+  const { phase } = await runSessionWithFolder(false, () => [
+    { pid: 303, name: 'Protected-Game.exe', path: '', memMB: 800, cpuTicks: 0, created: 0 }
+  ]);
+  assert.notEqual(phase, 'running');
+});
