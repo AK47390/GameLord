@@ -335,6 +335,7 @@ function setGenre(genre) {
   $('libraryGenre').value = genre;
   gridSwap = true;
   renderLibrary();
+  renderTagNav();
 }
 
 function renderLibrary() {
@@ -417,18 +418,19 @@ function renderChart(containerId, options = {}) {
   </div>`;
 }
 
-/* Timeline: cumulative playtime on a Cartesian plane (x = day, y = hours). */
+/* Timeline: daily playtime on a Cartesian plane (x = day, y = hours played that day). */
 function renderTimeline() {
   const container = $('timelineChart');
   const days = chartRangeDays();
   const series = getSeries(days);
-  let running = 0;
-  const points = series.map((d) => ({ date: d.date, total: (running += d.seconds) }));
-  const grandTotal = running;
+  // Each point is that day's own playtime, so yesterday's hours never carry into today.
+  const points = series.map((d) => ({ date: d.date, seconds: d.seconds }));
+  const grandTotal = points.reduce((sum, p) => sum + p.seconds, 0);
 
   const W = 900, H = 340, padL = 70, padR = 24, padT = 22, padB = 44;
   const plotW = W - padL - padR, plotH = H - padT - padB;
-  const maxHours = Math.max(1, Math.ceil(points[points.length - 1].total / 3600));
+  const peakSeconds = Math.max(0, ...points.map((p) => p.seconds));
+  const maxHours = Math.max(1, Math.ceil(peakSeconds / 3600));
   const niceStep = maxHours <= 5 ? 1 : maxHours <= 12 ? 2 : maxHours <= 30 ? 5 : Math.ceil(maxHours / 6);
   const yMax = Math.max(niceStep, Math.ceil(maxHours / niceStep) * niceStep);
 
@@ -448,16 +450,16 @@ function renderTimeline() {
     return `<text x="${x(i).toFixed(1)}" y="${H - padB + 22}" class="tl-tick" text-anchor="middle">${label}</text>`;
   }).join('');
 
-  const coords = points.map((p, i) => [x(i), y(p.total)]);
+  const coords = points.map((p, i) => [x(i), y(p.seconds)]);
   const line = coords.map(([cx, cy], i) => `${i ? 'L' : 'M'}${cx.toFixed(1)},${cy.toFixed(1)}`).join(' ');
   const area = `${line} L${x(points.length - 1).toFixed(1)},${(H - padB).toFixed(1)} L${x(0).toFixed(1)},${(H - padB).toFixed(1)} Z`;
   const dots = points.map((p, i) => {
-    const tip = `${p.date.toLocaleDateString('en', { month: 'short', day: 'numeric' })} · ${formatDuration(p.total)} total`;
+    const tip = `${p.date.toLocaleDateString('en', { month: 'short', day: 'numeric' })} · ${formatDuration(p.seconds)} played`;
     return `<circle cx="${coords[i][0].toFixed(1)}" cy="${coords[i][1].toFixed(1)}" r="${points.length > 60 ? 2 : 3.5}" class="tl-dot"><title>${esc(tip)}</title></circle>`;
   }).join('');
 
   $('timelineSubtitle').textContent = `Last ${days} days · ${formatDuration(grandTotal)} total`;
-  container.innerHTML = `<svg class="timeline-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Cumulative playtime over the last ${days} days, total ${formatDuration(grandTotal)}">
+  container.innerHTML = `<svg class="timeline-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Daily playtime over the last ${days} days, total ${formatDuration(grandTotal)}">
     <defs>
       <linearGradient id="tlFill" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0" stop-color="#e7bb69" stop-opacity=".35"/><stop offset="1" stop-color="#e7bb69" stop-opacity="0"/>
@@ -577,6 +579,12 @@ function routeFromHash() {
 }
 
 function renderTagNav() {
+  document.querySelectorAll('[data-genre-count]').forEach((el) => {
+    el.textContent = String(visibleGames().filter((g) => g.genre === el.dataset.genreCount).length);
+  });
+  document.querySelectorAll('[data-collection]').forEach((b) => {
+    b.classList.toggle('active', state.route === 'games' && state.libraryGenre === b.dataset.collection);
+  });
   const counts = new Map();
   visibleGames().forEach((g) => g.tags.forEach((t) => counts.set(t, (counts.get(t) || 0) + 1)));
   $('tagSection').hidden = counts.size === 0;
@@ -1334,6 +1342,14 @@ document.querySelectorAll('[data-collection]').forEach((b) => b.addEventListener
   navigate('games');
   setGenre(b.dataset.collection);
 }));
+document.querySelectorAll('[data-toggle-section]').forEach((b) => b.addEventListener('click', () => {
+  const collapsed = b.closest('.nav-section').classList.toggle('collapsed');
+  b.setAttribute('aria-expanded', String(!collapsed));
+}));
+$('sidebarSearch').addEventListener('click', () => {
+  navigate('games');
+  setTimeout(() => $('librarySearch').focus(), 50);
+});
 document.querySelectorAll('[data-layout]').forEach((b) => b.addEventListener('click', () => {
   state.layout = b.dataset.layout;
   renderLibrary();
@@ -1386,10 +1402,18 @@ const MAX_EXTRA_PATHS_UI = 5;
 
 function renderExtraPaths() {
   const list = $('extraPathsList');
-  list.innerHTML = editState.extraPaths.length
-    ? editState.extraPaths.map((p, i) => `<li><span>${esc(p)}</span>
-        <button type="button" class="secondary-button" data-remove="${i}" aria-label="Remove ${esc(p)}">Remove</button></li>`).join('')
-    : '<li class="launch-note">No extra folders yet.</li>';
+  const launcherDir = $('editPath').value.trim().replace(/[\\/][^\\/]*$/, '');
+  const rows = [];
+  if (launcherDir) {
+    rows.push(`<li class="folder-row"><span class="folder-tile" aria-hidden="true">${icon('folder')}</span>
+      <div class="folder-main"><span class="folder-badge">Launcher folder</span><span class="folder-path">${esc(launcherDir)}</span></div></li>`);
+  }
+  editState.extraPaths.forEach((p, i) => {
+    rows.push(`<li class="folder-row"><span class="folder-tile" aria-hidden="true">${icon('folder')}</span>
+      <div class="folder-main"><span class="folder-badge extra">Extra folder</span><span class="folder-path">${esc(p)}</span></div>
+      <button type="button" class="folder-remove" data-remove="${i}" aria-label="Remove ${esc(p)}">${icon('close')}</button></li>`);
+  });
+  list.innerHTML = rows.length ? rows.join('') : '<li class="folder-empty">No extra folders yet. Add the folder where the game files are.</li>';
   $('addExtraPath').disabled = editState.extraPaths.length >= MAX_EXTRA_PATHS_UI;
 }
 
@@ -1400,6 +1424,39 @@ function syncExtraPaths() {
 }
 
 $('editLauncher').addEventListener('change', syncExtraPaths);
+$('editPath').addEventListener('input', renderExtraPaths);
+
+// Swipe left or right on the panel to switch between the background and the profile picture.
+const ADJUST_ORDER = ['bg', 'pfp'];
+function switchAdjust(step) {
+  const available = ADJUST_ORDER.filter((w) => (w === 'bg' ? editState.bgPreview : editState.pfpPreview));
+  if (available.length < 2) return;
+  const next = available[clamp(available.indexOf(editState.adjust) + step, 0, available.length - 1)];
+  if (next === editState.adjust) return;
+  editState.adjust = next;
+  syncAdjustPanel();
+  const panel = $('adjustPanel');
+  panel.classList.remove('slide-left', 'slide-right');
+  void panel.offsetWidth; // restart the slide animation
+  panel.classList.add(step > 0 ? 'slide-left' : 'slide-right');
+}
+let panelSwipe = null;
+$('adjustPanel').addEventListener('pointerdown', (e) => {
+  if (!e.target.closest('input')) panelSwipe = { x: e.clientX, y: e.clientY };
+});
+$('adjustPanel').addEventListener('pointerup', (e) => {
+  if (!panelSwipe) return;
+  const dx = e.clientX - panelSwipe.x;
+  const dy = e.clientY - panelSwipe.y;
+  panelSwipe = null;
+  if (Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy) * 1.5) switchAdjust(dx < 0 ? 1 : -1);
+});
+$('adjustPanel').addEventListener('pointercancel', () => { panelSwipe = null; });
+$('adjustPanel').addEventListener('keydown', (e) => {
+  if (e.target.closest('input')) return; // the zoom slider keeps its own arrow keys
+  if (e.key === 'ArrowLeft') { e.preventDefault(); switchAdjust(-1); }
+  if (e.key === 'ArrowRight') { e.preventDefault(); switchAdjust(1); }
+});
 $('addExtraPath').addEventListener('click', async () => {
   if (editState.extraPaths.length >= MAX_EXTRA_PATHS_UI) return;
   const p = await api.pickFolder();

@@ -46,8 +46,9 @@
   <div class="app-shell">
     <aside class="sidebar" id="sidebar" aria-label="Main navigation">
       <nav>
+        <button type="button" class="sidebar-search" id="sidebarSearch"><svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg> Search games <kbd>Ctrl K</kbd></button>
         <div class="nav-section">
-          <div class="sidebar-label">EXPLORE</div>
+          <button type="button" class="sidebar-label" data-toggle-section aria-expanded="true">Explore</button>
           <button type="button" class="nav-item active" data-route="home" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-home"></use></svg> Home</button>
           <button type="button" class="nav-item" data-route="games"><svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg> All games <span class="nav-count" id="allCount">0</span></button>
           <button type="button" class="nav-item" data-route="favorites"><svg class="icon" aria-hidden="true"><use href="#i-heart"></use></svg> Favorites <span class="nav-count" id="favoriteCount">0</span></button>
@@ -55,16 +56,16 @@
           <button type="button" class="nav-item vault-nav" data-route="vault"><svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg> Vault <span class="nav-count" id="vaultCount" hidden>0</span></button>
         </div>
         <div class="nav-section">
-          <div class="sidebar-label">GENRES</div>
-          <button type="button" class="nav-item" data-collection="RPG"><span class="category-dot gold-dot"></span> RPGs</button>
-          <button type="button" class="nav-item" data-collection="Action"><span class="category-dot red-dot"></span> Action</button>
-          <button type="button" class="nav-item" data-collection="Adventure"><span class="category-dot blue-dot-solid"></span> Adventure</button>
-          <button type="button" class="nav-item" data-collection="Strategy"><span class="category-dot gold-dot"></span> Strategy</button>
-          <button type="button" class="nav-item" data-collection="Racing"><span class="category-dot red-dot"></span> Racing</button>
-          <button type="button" class="nav-item" data-collection="Visual Novel"><span class="category-dot violet-dot"></span> Visual Novel</button>
+          <button type="button" class="sidebar-label" data-toggle-section aria-expanded="true">Genres</button>
+          <button type="button" class="nav-item" data-collection="RPG"><span class="category-dot gold-dot"></span> RPGs <span class="nav-count" data-genre-count="RPG">0</span></button>
+          <button type="button" class="nav-item" data-collection="Action"><span class="category-dot red-dot"></span> Action <span class="nav-count" data-genre-count="Action">0</span></button>
+          <button type="button" class="nav-item" data-collection="Adventure"><span class="category-dot blue-dot-solid"></span> Adventure <span class="nav-count" data-genre-count="Adventure">0</span></button>
+          <button type="button" class="nav-item" data-collection="Strategy"><span class="category-dot gold-dot"></span> Strategy <span class="nav-count" data-genre-count="Strategy">0</span></button>
+          <button type="button" class="nav-item" data-collection="Racing"><span class="category-dot red-dot"></span> Racing <span class="nav-count" data-genre-count="Racing">0</span></button>
+          <button type="button" class="nav-item" data-collection="Visual Novel"><span class="category-dot violet-dot"></span> Visual Novel <span class="nav-count" data-genre-count="Visual Novel">0</span></button>
         </div>
         <div class="nav-section" id="tagSection" hidden>
-          <div class="sidebar-label">COLLECTIONS</div>
+          <button type="button" class="sidebar-label" data-toggle-section aria-expanded="true">Collections</button>
           <div id="tagNav"></div>
         </div>
       </nav>
@@ -303,7 +304,7 @@
             </div>
             <label class="range-label" for="editZoom">Zoom <output id="zoomOut" for="editZoom">1.00×</output></label>
             <input type="range" id="editZoom" min="1" max="3" step="0.01" value="1">
-            <p class="media-hint">Drag the preview to choose the part that shows.</p>
+            <p class="media-hint">Drag the preview to choose the part that shows. Swipe left or right here to switch between the background and the profile picture.</p>
           </div>
         </aside>
 
