@@ -2,10 +2,19 @@
 
 const { contextBridge, ipcRenderer } = require('electron');
 
+const on = (channel) => (callback) => ipcRenderer.on(channel, (_e, payload) => callback(payload));
+
 contextBridge.exposeInMainWorld('electronAPI', {
+  // window
   minimizeWindow: () => ipcRenderer.invoke('window-minimize'),
-  toggleMaximizeWindow: () => ipcRenderer.invoke('window-toggle-maximize'),
+  toggleFullscreen: () => ipcRenderer.invoke('window-toggle-fullscreen'),
   closeWindow: () => ipcRenderer.invoke('window-close'),
+  confirmClose: () => ipcRenderer.invoke('window-confirm-close'),
+  getWindowState: () => ipcRenderer.invoke('get-window-state'),
+  onWindowState: on('window-state'),
+  onWindowClosing: on('window-closing'),
+
+  // setup and library
   getSetupState: () => ipcRenderer.invoke('get-setup-state'),
   chooseGamesLocation: () => ipcRenderer.invoke('choose-games-location'),
   getGames: () => ipcRenderer.invoke('get-games'),
@@ -14,12 +23,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
   updateGame: (id, fields) => ipcRenderer.invoke('update-game', id, fields),
   removeGame: (id) => ipcRenderer.invoke('remove-game', id),
   setFavorite: (id, value) => ipcRenderer.invoke('set-favorite', id, value),
-  recordSession: (id, segments) => ipcRenderer.invoke('record-session', id, segments),
+  extractExeIcon: (id) => ipcRenderer.invoke('extract-exe-icon', id),
+
+  // launching and tracking
   launchGame: (id) => ipcRenderer.invoke('launch-game', id),
+  getActiveSession: () => ipcRenderer.invoke('get-active-session'),
+  onPlaytimeUpdated: on('playtime-updated'),
+  onPlaytimeSaved: on('playtime-saved'),
+
+  // pickers and folders
   pickExecutable: () => ipcRenderer.invoke('pick-executable'),
   pickImage: () => ipcRenderer.invoke('pick-image'),
   getGamesFolder: () => ipcRenderer.invoke('get-games-folder'),
-  openGamesFolder: () => ipcRenderer.invoke('open-games-folder'),
-  getActiveSession: () => ipcRenderer.invoke('get-active-session'),
-  onPlaytimeUpdated: (callback) => ipcRenderer.on('playtime-updated', (_e, id) => callback(id))
+  openGamesFolder: () => ipcRenderer.invoke('open-games-folder')
 });

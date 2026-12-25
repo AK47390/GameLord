@@ -1360,3 +1360,191 @@ html, body, * { scrollbar-width: none; -ms-overflow-style: none; }
   background: transparent;
 }
 .game-card.has-bg:hover { box-shadow: 0 12px 30px #00000055; border: 0; }
+
+/* ================= Window fade in / out ================= */
+@keyframes app-enter { from { opacity: 0; } to { opacity: 1; } }
+body.app-enter { animation: app-enter .4s ease both; }
+body { transition: opacity .24s ease; }
+body.closing { opacity: 0; }
+
+/* ================= Layers (setup, game, editor, confirm) ================= */
+.layer {
+  position: fixed;
+  inset: 0;
+  z-index: 25; /* below the top bar (30) so the window controls stay usable */
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: #03060cd9;
+  backdrop-filter: blur(6px);
+  opacity: 0;
+  transition: opacity .22s ease;
+}
+.layer.is-open { opacity: 1; }
+.layer-card {
+  width: min(600px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  background: #111722;
+  border: 1px solid #354760;
+  border-radius: 16px;
+  box-shadow: 0 30px 100px #00000099;
+  transform: translateY(14px) scale(.98);
+  opacity: 0;
+  transition: transform .26s cubic-bezier(.2,.7,.2,1), opacity .22s ease;
+}
+.layer.is-open .layer-card { transform: none; opacity: 1; }
+
+.setup-card, .confirm-card { padding: 28px; }
+.confirm-card { width: min(440px, 100%); }
+.confirm-card h2 { font-size: 22px; letter-spacing: -.4px; }
+.confirm-text { margin: 10px 0 0; color: #a8b7cd; font-size: 12px; line-height: 1.7; }
+.confirm-card .form-actions { justify-content: flex-end; margin-top: 22px; }
+.detail-card { width: min(640px, 100%); }
+.detail-card .detail-content { padding: 24px; }
+
+/* ================= Add / edit window ================= */
+.editor { width: min(940px, 100%); padding: 0; }
+.editor-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 22px 24px 16px;
+  border-bottom: 1px solid #243047;
+}
+.editor-head h2 { margin-top: 4px; font-size: 24px; letter-spacing: -.5px; }
+.editor-body {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 24px;
+  padding: 22px 24px;
+}
+.editor-media { display: flex; flex-direction: column; gap: 12px; }
+.preview-label { color: #7f90aa; font-size: 9px; font-weight: 700; letter-spacing: 1.5px; }
+.preview-card {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 400 / 240;
+  background: #0d1420;
+  border: 1px solid #2c3a52;
+  border-radius: 14px;
+}
+.preview-cover { position: absolute; inset: 0; }
+.preview-cover img, .preview-cover svg { width: 100%; height: 100%; object-fit: cover; display: block; }
+.preview-cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent 45%, #05080de6);
+}
+.preview-pfp {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  overflow: hidden;
+  color: #5d6f8a;
+  background: #0d1420;
+  border: 2px solid #ffffffb3;
+  border-radius: 12px;
+  box-shadow: 0 6px 18px #00000080;
+}
+.preview-pfp img { width: 100%; height: 100%; object-fit: cover; }
+.preview-title {
+  position: absolute;
+  left: 80px;
+  right: 12px;
+  bottom: 14px;
+  z-index: 2;
+  overflow: hidden;
+  color: #f4f7fd;
+  font-size: 15px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.media-actions { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.media-actions .secondary-button, .media-actions .text-button { justify-content: flex-start; }
+.media-actions .text-button { align-self: flex-start; }
+.media-hint { color: #7f92ae; font-size: 10px; line-height: 1.6; }
+.editor-fields .field { margin-bottom: 16px; }
+.editor-fields textarea { height: 110px; }
+.editor-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 16px 24px;
+  border-top: 1px solid #243047;
+  background: #0e1420;
+  border-radius: 0 0 16px 16px;
+}
+
+/* ================= Timeline (Cartesian plane) ================= */
+.timeline-card {
+  margin-bottom: 21px;
+  padding: 21px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+}
+.timeline-svg { display: block; width: 100%; height: auto; margin-top: 16px; }
+.tl-grid { stroke: #243044; stroke-dasharray: 3 5; }
+.tl-axis { stroke: #3c4b66; stroke-width: 1.2; }
+.tl-tick { fill: #8093ae; font-size: 13px; font-family: "Segoe UI", Arial, sans-serif; }
+.tl-line { stroke: #e7bb69; stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round; }
+.tl-dot { fill: #f1d18c; stroke: #0b0e14; stroke-width: 1.5; }
+.tl-dot:hover { fill: #fff; }
+
+/* ================= Cards ================= */
+/* No more "Open game" text on hover. */
+.cover-cta { display: none; }
+
+/* Keyboard focus is a soft inner ring, so no blue line appears under the cover. */
+.cover-button:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--blue); }
+
+/* Profile picture: square, rounded corners, larger, under the source badge. */
+.cover-pfp {
+  top: 40px;
+  left: 12px;
+  right: auto;
+  bottom: auto;
+  width: 84px;
+  height: 84px;
+  border-radius: 16px;
+  border: 2px solid #ffffffb3;
+  box-shadow: 0 6px 18px #00000080;
+}
+.cover-pfp img { border-radius: 14px; }
+.is-list .cover-pfp { top: 36px; width: 72px; height: 72px; border-radius: 13px; }
+
+/* Cards with a background: frosted, transparent info area. */
+.game-card.has-bg .game-info {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  background: transparent;
+}
+.game-card.has-bg .game-info::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--bg-img) center / cover no-repeat;
+  filter: blur(16px) brightness(.45) saturate(1.15);
+  transform: scale(1.2);
+}
+.game-card.has-bg .game-info::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(180deg, #05080d20, #05080d80);
+}
+.game-card.has-bg .game-title, .game-card.has-bg .game-subtitle, .game-card.has-bg .game-meta {
+  text-shadow: 0 1px 6px #000000b3;
+}

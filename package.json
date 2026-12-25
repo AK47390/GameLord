@@ -32,7 +32,8 @@
     "asar": true
   },
   "devDependencies": {
-    "electron": "^31.6.0",
-    "electron-builder": "^25.1.8"
-  }
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {}
 }

@@ -1,7 +1,7 @@
 'use strict';
 
-/* Game Lord renderer — ported from the Archive concept. Data lives in the
-   "games" folder managed by the main process; this file only renders it. */
+/* Game Lord renderer. Data lives in the "Game" folder managed by the main
+   process; this file only renders it and sends changes back over IPC. */
 
 const api = window.electronAPI;
 const $ = (id) => document.getElementById(id);
@@ -12,21 +12,20 @@ const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="#i-${nam
 const fileUrl = (p) => 'file:///' + String(p).replace(/\\/g, '/').replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
 
 const VALID_ROUTES = ['home', 'games', 'favorites', 'playtime'];
-const GENRES = ['RPG', 'Action', 'Adventure', 'Strategy', 'Racing', 'Visual Novel'];
 
-let games = [];          // serialized from main process
-let activeSession = null; // { gameId, startedAt } while a game process is running
+let games = [];            // serialized games from the main process
+let activeSession = null;  // { gameId, startedAt } while a game process is running
 let currentGameId = null;
 let toastTimer;
-let timerTicks = 0;
 let lastScrollTop = 0;
 let headerTicking = false;
 
 const state = {
   route: routeFromHash(),
-  homeQuery: '', homeGenre: 'all', homeSource: 'all',
   libraryQuery: '', libraryGenre: 'all', librarySource: 'all', librarySort: 'recent',
-  layout: 'grid', chartDays: 7, detailChartDays: 7
+  layout: 'grid',
+  chartDays: 7,        // 7, 30, or 0 for all time
+  detailChartDays: 7
 };
 
 /* ---------- dates & formatting ---------- */
@@ -75,10 +74,23 @@ function getSeries(days, gameId = null) {
   }
   return series;
 }
+/** Number of days the charts cover. "All time" spans from the first played day. */
+function chartRangeDays() {
+  if (state.chartDays > 0) return state.chartDays;
+  let first = null;
+  games.forEach((g) => Object.keys(g.history).forEach((k) => { if (!first || k < first) first = k; }));
+  if (!first) return 7;
+  const start = new Date(`${first}T12:00:00`);
+  const days = Math.round((dayOffset(0) - start) / 86400000) + 1;
+  return Math.min(730, Math.max(7, days));
+}
+function lastPlayedKey(game) {
+  return Object.keys(game.history).filter((k) => game.history[k] > 0).sort().pop() || '';
+}
 function lastPlayedLabel(game) {
-  const dates = Object.entries(game.history).filter(([, s]) => s > 0).map(([k]) => k).sort();
-  if (!dates.length) return 'Not played yet';
-  const d = new Date(`${dates[dates.length - 1]}T12:00:00`);
+  const key = lastPlayedKey(game);
+  if (!key) return 'Not played yet';
+  const d = new Date(`${key}T12:00:00`);
   return `Last played ${d.toLocaleDateString('en', { month: 'short', day: 'numeric' })}`;
 }
 function matchesFilters(game, query, genre, source) {
@@ -141,9 +153,7 @@ function artwork(theme, id, cls = 'cover-art') {
 
 /* Cover: the user's background image if set, otherwise the generated artwork. */
 function cover(game, id, cls = 'cover-art') {
-  if (game.backgroundDataUrl) {
-    return `<img class="${cls}" src="${esc(game.backgroundDataUrl)}" alt="">`;
-  }
+  if (game.backgroundDataUrl) return `<img class="${cls}" src="${esc(game.backgroundDataUrl)}" alt="">`;
   return artwork(game.theme, id, cls);
 }
 function pfpMarkup(game) {
@@ -156,13 +166,14 @@ function gameCard(game) {
   const id = esc(game.id);
   const title = esc(game.title);
   const hasBg = Boolean(game.backgroundDataUrl);
-  return `<article class="game-card ${hasBg ? 'has-bg' : ''}" ${hasBg ? `data-palette-id="${id}"` : ''}>
+  // With a background, the card frame and the info area take their look from it.
+  const style = hasBg ? ` style="--bg-img:url('${game.backgroundDataUrl}')"` : '';
+  return `<article class="game-card ${hasBg ? 'has-bg' : ''}" ${hasBg ? `data-palette-id="${id}"` : ''}${style}>
     <button type="button" class="cover-button" data-details="${id}" aria-label="Open ${title}">
       <div class="game-cover">
         ${cover(game, `cover-${game.id}`)}
         <span class="source-badge ${game.source}">${sourceLabel(game.source)}</span>
         ${game.pfpDataUrl ? `<span class="cover-pfp">${pfpMarkup(game)}</span>` : ''}
-        <span class="cover-cta">${icon('arrow-up-right')} Open game</span>
       </div>
     </button>
     <button type="button" class="favorite-button ${fav ? 'is-favorite' : ''}" data-favorite="${id}"
@@ -175,7 +186,6 @@ function gameCard(game) {
       <p class="game-subtitle">${esc(game.genre)} · ${lastPlayedLabel(game)}</p>
       <div class="game-meta">
         <span class="game-time">${icon('clock')}<span data-game-total="${id}">${formatDuration(totalSeconds(game))}</span></span>
-        <span class="details-link">Open game</span>
       </div>
     </div>
   </article>`;
@@ -245,22 +255,14 @@ function applyCardPalettes() {
 
 /* ---------- home ---------- */
 function renderHome() {
-  const recentPool = [...games].sort((a, b) => b.added - a.added).slice(0, 3);
-  const eligible = new Set([...recentPool.map((g) => g.id), ...favoriteGames().map((g) => g.id)]);
-  const filtered = games.filter((g) => eligible.has(g.id) && matchesFilters(g, state.homeQuery, state.homeGenre, state.homeSource));
-  const recent = filtered.filter((g) => recentPool.some((r) => r.id === g.id)).sort((a, b) => b.added - a.added);
-  const favorite = filtered.filter(isFavorite).sort((a, b) => b.added - a.added);
-  const filtering = state.homeQuery.trim() || state.homeGenre !== 'all' || state.homeSource !== 'all';
+  const recent = [...games].sort((a, b) => b.added - a.added).slice(0, 3);
+  const favorites = favoriteGames().sort((a, b) => b.added - a.added);
 
-  $('homeTop').hidden = Boolean(filtering);
   $('recentGames').innerHTML = recent.map(gameCard).join('');
-  $('favoriteGames').innerHTML = favorite.map(gameCard).join('');
+  $('favoriteGames').innerHTML = favorites.map(gameCard).join('');
   $('recentSection').hidden = recent.length === 0;
-  $('favoriteSection').hidden = favorite.length === 0;
-  $('homeEmpty').hidden = recent.length > 0 || favorite.length > 0;
-  $('homeEmptyText').textContent = filtering
-    ? 'Try another search or change your filters.'
-    : (games.length === 0 ? 'Add your first game to see it here.' : 'Favorite a game to see it here.');
+  $('favoriteSection').hidden = favorites.length === 0;
+  $('homeEmpty').hidden = games.length > 0;
 
   renderFeatured();
   applyCardPalettes();
@@ -287,10 +289,20 @@ function renderFeatured() {
 }
 
 /* ---------- library ---------- */
+function sortedLibrary(list) {
+  const byAdded = (a, b) => b.added - a.added;
+  switch (state.librarySort) {
+    case 'title': return list.sort((a, b) => a.title.localeCompare(b.title));
+    case 'most': return list.sort((a, b) => totalSeconds(b) - totalSeconds(a) || byAdded(a, b));
+    case 'last': return list.sort((a, b) => lastPlayedKey(b).localeCompare(lastPlayedKey(a)) || byAdded(a, b));
+    default: return list.sort(byAdded);
+  }
+}
+
 function renderLibrary() {
   let list = games.filter((g) => state.route !== 'favorites' || isFavorite(g));
   list = list.filter((g) => matchesFilters(g, state.libraryQuery, state.libraryGenre, state.librarySource));
-  list.sort((a, b) => state.librarySort === 'title' ? a.title.localeCompare(b.title) : b.added - a.added);
+  sortedLibrary(list);
 
   $('libraryGames').classList.toggle('is-list', state.layout === 'list');
   $('libraryGames').innerHTML = list.map(gameCard).join('');
@@ -327,9 +339,10 @@ function renderChart(containerId, options = {}) {
   const bars = series.map((day, index) => {
     const height = day.seconds === 0 ? 0 : Math.max(2, day.seconds / roundedMax * 100);
     const today = index === series.length - 1;
-    const label = days === 7
+    const step = Math.max(1, Math.ceil(days / 7));
+    const label = days <= 7
       ? (today ? 'Today' : day.date.toLocaleDateString('en', { weekday: 'short' }))
-      : (today ? 'Today' : (index % 5 === 0 ? day.date.getDate() : ''));
+      : ((index % step === 0 || today) ? (today ? 'Today' : day.date.getDate()) : '');
     const tip = `${day.date.toLocaleDateString('en', { weekday: 'short', month: 'short', day: 'numeric' })} · ${formatDuration(day.seconds)}`;
     return {
       bar: `<div class="bar-column"><div class="chart-bar ${today ? 'today' : ''} ${day.seconds === 0 ? 'zero' : ''}"
@@ -350,6 +363,62 @@ function renderChart(containerId, options = {}) {
   </div>`;
 }
 
+/* Timeline: cumulative playtime on a Cartesian plane (x = day, y = hours). */
+function renderTimeline() {
+  const container = $('timelineChart');
+  const days = chartRangeDays();
+  const series = getSeries(days);
+  let running = 0;
+  const points = series.map((d) => ({ date: d.date, total: (running += d.seconds) }));
+  const grandTotal = running;
+
+  const W = 900, H = 340, padL = 70, padR = 24, padT = 22, padB = 44;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const maxHours = Math.max(1, Math.ceil(points[points.length - 1].total / 3600));
+  const niceStep = maxHours <= 5 ? 1 : maxHours <= 12 ? 2 : maxHours <= 30 ? 5 : Math.ceil(maxHours / 6);
+  const yMax = Math.max(niceStep, Math.ceil(maxHours / niceStep) * niceStep);
+
+  const x = (i) => points.length === 1 ? padL + plotW / 2 : padL + (i * plotW) / (points.length - 1);
+  const y = (sec) => padT + (1 - (sec / 3600) / yMax) * plotH;
+
+  const grid = [];
+  for (let v = 0; v <= yMax; v += niceStep) {
+    const gy = y(v * 3600).toFixed(1);
+    grid.push(`<line x1="${padL}" x2="${W - padR}" y1="${gy}" y2="${gy}" class="tl-grid"/>`);
+    grid.push(`<text x="${padL - 10}" y="${gy}" class="tl-tick" text-anchor="end" dominant-baseline="middle">${v}h</text>`);
+  }
+  const labelEvery = Math.max(1, Math.ceil(points.length / 6));
+  const xTicks = points.map((p, i) => {
+    if (i % labelEvery !== 0 && i !== points.length - 1) return '';
+    const label = p.date.toLocaleDateString('en', { month: 'short', day: 'numeric' });
+    return `<text x="${x(i).toFixed(1)}" y="${H - padB + 22}" class="tl-tick" text-anchor="middle">${label}</text>`;
+  }).join('');
+
+  const coords = points.map((p, i) => [x(i), y(p.total)]);
+  const line = coords.map(([cx, cy], i) => `${i ? 'L' : 'M'}${cx.toFixed(1)},${cy.toFixed(1)}`).join(' ');
+  const area = `${line} L${x(points.length - 1).toFixed(1)},${(H - padB).toFixed(1)} L${x(0).toFixed(1)},${(H - padB).toFixed(1)} Z`;
+  const dots = points.map((p, i) => {
+    const tip = `${p.date.toLocaleDateString('en', { month: 'short', day: 'numeric' })} · ${formatDuration(p.total)} total`;
+    return `<circle cx="${coords[i][0].toFixed(1)}" cy="${coords[i][1].toFixed(1)}" r="${points.length > 60 ? 2 : 3.5}" class="tl-dot"><title>${esc(tip)}</title></circle>`;
+  }).join('');
+
+  $('timelineSubtitle').textContent = `Last ${days} days · ${formatDuration(grandTotal)} total`;
+  container.innerHTML = `<svg class="timeline-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Cumulative playtime over the last ${days} days, total ${formatDuration(grandTotal)}">
+    <defs>
+      <linearGradient id="tlFill" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#e7bb69" stop-opacity=".35"/><stop offset="1" stop-color="#e7bb69" stop-opacity="0"/>
+      </linearGradient>
+    </defs>
+    ${grid.join('')}
+    <line x1="${padL}" x2="${padL}" y1="${padT}" y2="${H - padB}" class="tl-axis"/>
+    <line x1="${padL}" x2="${W - padR}" y1="${H - padB}" y2="${H - padB}" class="tl-axis"/>
+    <path d="${area}" fill="url(#tlFill)"/>
+    <path d="${line}" class="tl-line" fill="none"/>
+    ${dots}
+    ${xTicks}
+  </svg>`;
+}
+
 /* ---------- playtime page ---------- */
 function renderCounterCard() {
   if (!activeSession) {
@@ -365,8 +434,7 @@ function renderCounterCard() {
     <div class="counter-heading"><h2>Session counter</h2><span class="counter-status">Auto tracking</span></div>
     <div class="timer-game">${esc(game ? game.title : '')}</div>
     <div class="timer-display" id="sessionTimerLarge">${formatTimer(liveMs())}</div>
-    <p class="counter-note">The timer started automatically when the game was launched.</p>
-    <p class="counter-note">Time is saved automatically when the game closes.</p>`;
+    <p class="counter-note">Progress is saved every minute, so a crash loses at most that much.</p>`;
 }
 function updatePlaytimeStats() {
   $('statAllTime').textContent = formatDuration(games.reduce((s, g) => s + totalSeconds(g), 0));
@@ -376,7 +444,7 @@ function updatePlaytimeStats() {
 function renderBreakdown() {
   const sorted = [...games].sort((a, b) => totalSeconds(b) - totalSeconds(a));
   const maximum = Math.max(1, ...sorted.map(totalSeconds));
-  $('gameBreakdown').innerHTML = sorted.map((game) => `<div class="breakdown-row">
+  $('gameBreakdown').innerHTML = sorted.length ? sorted.map((game) => `<div class="breakdown-row">
     <div class="breakdown-game">
       <div class="mini-art">${cover(game, `mini-${game.id}`)}</div>
       <div><button type="button" data-details="${esc(game.id)}">${esc(game.title)}</button><p>${esc(game.genre)} · ${sourceLabel(game.source)}</p></div>
@@ -384,13 +452,15 @@ function renderBreakdown() {
     <div class="breakdown-track"><div class="breakdown-fill" style="width:${totalSeconds(game) / maximum * 100}%"></div></div>
     <span class="breakdown-time" data-game-total="${esc(game.id)}">${formatDuration(totalSeconds(game))}</span>
     <button type="button" class="card-details" data-details="${esc(game.id)}" aria-label="Open ${esc(game.title)}">${icon('arrow-up-right')}</button>
-  </div>`).join('');
+  </div>`).join('') : '<p class="counter-note">No games yet. Playtime will show up here once you add a game and play it.</p>';
 }
 function renderPlaytime() {
   updatePlaytimeStats();
-  renderChart('collectionChart', { days: state.chartDays });
-  const total = getSeries(state.chartDays).reduce((s, d) => s + d.seconds, 0);
-  $('chartSubtitle').textContent = `Last ${state.chartDays} days · ${formatDuration(total)} total`;
+  const days = chartRangeDays();
+  renderChart('collectionChart', { days });
+  const total = getSeries(days).reduce((s, d) => s + d.seconds, 0);
+  $('chartSubtitle').textContent = `Last ${days} days · ${formatDuration(total)} total`;
+  renderTimeline();
   document.querySelectorAll('[data-chart-days]').forEach((b) =>
     b.classList.toggle('active', Number(b.dataset.chartDays) === state.chartDays));
   renderCounterCard();
@@ -451,14 +521,44 @@ function setNavigation(open) {
   if (open) document.body.classList.remove('header-hidden');
 }
 
+/* ---------- layers (fade in and out) ---------- */
+const layerStack = [];
+
+function openLayer(id) {
+  const el = $(id);
+  el.hidden = false;
+  if (!layerStack.includes(id)) layerStack.push(id);
+  // Two frames so the browser paints the hidden state before the fade starts.
+  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('is-open')));
+}
+
+function closeLayer(id) {
+  const el = $(id);
+  if (el.hidden) return;
+  el.classList.remove('is-open');
+  const at = layerStack.indexOf(id);
+  if (at >= 0) layerStack.splice(at, 1);
+  if (id === 'gameLayer') {
+    currentGameId = null;
+    // Drop keyboard focus so no focus ring is left on the card behind the layer.
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  }
+  setTimeout(() => { if (!el.classList.contains('is-open')) el.hidden = true; }, 240);
+}
+
+function topLayer() {
+  return layerStack.length ? layerStack[layerStack.length - 1] : null;
+}
+
 /* ---------- game detail ---------- */
 function renderGameDetail(id) {
   const game = games.find((g) => g.id === id);
   if (!game) return;
   const hasExe = Boolean(game.installPath);
+  const running = activeSession && activeSession.gameId === game.id;
   $('gameDetail').innerHTML = `
     <div class="detail-cover">${cover(game, `detail-${game.id}`)}
-      <button type="button" class="dialog-close" data-close="gameDialog" aria-label="Close game">${icon('close')}</button>
+      <button type="button" class="dialog-close" data-close="gameLayer" aria-label="Close game">${icon('close')}</button>
     </div>
     <div class="detail-content">
       <div class="detail-head">
@@ -477,10 +577,10 @@ function renderGameDetail(id) {
       ${hasExe ? `<p class="detail-path">Executable: ${esc(game.installPath)}</p>` : '<p class="launch-note">No executable set yet. Choose one with Edit to enable Play.</p>'}
       <section class="detail-session">
         <div class="detail-session-heading"><span class="small-label">AUTOMATIC SESSION</span>
-          <span class="counter-status" id="detailStatus">${activeSession && activeSession.gameId === game.id ? 'Tracking' : 'Idle'}</span></div>
+          <span class="counter-status" id="detailStatus">${running ? 'Tracking' : 'Idle'}</span></div>
         <div class="detail-session-main">
-          <div class="detail-timer" id="detailSessionTimer">${activeSession && activeSession.gameId === game.id ? formatTimer(liveMs()) : '00:00:00'}</div>
-          <p class="detail-session-note">Playtime is recorded automatically while the game runs and saved when it closes.</p>
+          <div class="detail-timer" id="detailSessionTimer">${running ? formatTimer(liveMs()) : '00:00:00'}</div>
+          <p class="detail-session-note">Playtime is recorded while the game runs, and saved every minute.</p>
         </div>
       </section>
       <div class="detail-chart-heading"><h3>Daily playtime</h3>
@@ -504,7 +604,7 @@ function openDetails(id) {
   if (!games.some((g) => g.id === id)) return;
   currentGameId = id;
   renderGameDetail(id);
-  if (!$('gameDialog').open) $('gameDialog').showModal();
+  openLayer('gameLayer');
 }
 
 /* ---------- live session UI ---------- */
@@ -531,16 +631,22 @@ function updateSessionUI() {
 /* ---------- data refresh ---------- */
 async function reload() {
   const setup = await api.getSetupState();
-  $('setupOverlay').hidden = setup.configured;
   if (!setup.configured) {
+    openLayer('setupLayer');
     games = [];
     activeSession = null;
     refreshViews();
     return;
   }
+  closeLayer('setupLayer');
   games = await api.getGames();
   activeSession = await api.getActiveSession();
   refreshViews();
+}
+
+function refreshViews() {
+  renderRoute();
+  if (currentGameId && !$('gameLayer').hidden) renderGameDetail(currentGameId);
 }
 
 /* Ask for a location, create "Game" there, and restore any library found in it. */
@@ -563,10 +669,6 @@ async function chooseGamesLocation() {
     showToast(String(err && err.message ? err.message : err), true);
     return false;
   }
-}
-function refreshViews() {
-  renderRoute();
-  if ($('gameDialog').open && currentGameId) renderGameDetail(currentGameId);
 }
 
 function showToast(message, isError = false) {
@@ -600,18 +702,67 @@ async function launch(id) {
     return;
   }
   activeSession = { gameId: id, startedAt: Date.now() };
-  if ($('gameDialog').open) $('gameDialog').close();
+  closeLayer('gameLayer');
   refreshViews();
   showToast(`${game.title} launched. Playtime is being tracked.`);
 }
 
-/* ---------- add / edit dialog ---------- */
-const editState = { mode: 'add', id: null, pfp: undefined, bg: undefined, pfpPreview: null, bgPreview: null };
+/* ---------- confirm layer ---------- */
+let confirmResolve = null;
 
-function setImagePreview(el, dataUrl, previewPath) {
-  if (dataUrl) el.innerHTML = `<img src="${esc(dataUrl)}" alt="">`;
-  else if (previewPath) el.innerHTML = `<img src="${esc(fileUrl(previewPath))}" alt="">`;
-  else el.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#i-image"></use></svg>`;
+function confirmDialog({ title, text, okLabel }) {
+  $('confirmTitle').textContent = title;
+  $('confirmText').textContent = text;
+  $('confirmOk').textContent = okLabel;
+  openLayer('confirmLayer');
+  return new Promise((resolve) => { confirmResolve = resolve; });
+}
+
+function settleConfirm(value) {
+  if (!confirmResolve) return;
+  const resolve = confirmResolve;
+  confirmResolve = null;
+  closeLayer('confirmLayer');
+  resolve(value);
+}
+
+async function removeGame(id) {
+  const game = games.find((g) => g.id === id);
+  if (!game) return;
+  const ok = await confirmDialog({
+    title: `Remove “${game.title}”?`,
+    text: 'Its folder in the Game folder, including its pictures and playtime history, will be deleted. This cannot be undone.',
+    okLabel: 'Remove'
+  });
+  if (!ok) return;
+  await api.removeGame(id);
+  closeLayer('gameLayer');
+  games = await api.getGames();
+  refreshViews();
+  showToast(`${game.title} removed`);
+}
+
+/* ---------- add / edit window ---------- */
+const editState = {
+  mode: 'add', id: null,
+  pfp: undefined, bg: undefined,        // undefined = unchanged, null = remove, string = new file path
+  pfpPreview: null, bgPreview: null     // what the preview shows
+};
+
+function previewRefresh() {
+  const title = $('editName').value.trim() || 'Game name';
+  $('previewTitle').textContent = title;
+  $('previewCover').innerHTML = editState.bgPreview
+    ? `<img src="${esc(editState.bgPreview)}" alt="">`
+    : artwork($('editTheme').value, 'preview-art', 'preview-art-svg');
+  $('previewPfp').innerHTML = editState.pfpPreview
+    ? `<img src="${esc(editState.pfpPreview)}" alt="">`
+    : `<svg class="icon" aria-hidden="true"><use href="#i-image"></use></svg>`;
+  const hasExe = /\.exe$/i.test($('editPath').value.trim());
+  $('useExeIcon').hidden = !(editState.mode === 'edit' && hasExe);
+  $('mediaHint').textContent = editState.mode === 'edit'
+    ? 'Without a picture, the icon from the game’s executable is used.'
+    : 'If you don’t choose a picture, the icon from the executable is used.';
 }
 
 function openEditor(mode, id = null) {
@@ -619,8 +770,6 @@ function openEditor(mode, id = null) {
   editState.id = id;
   editState.pfp = undefined;
   editState.bg = undefined;
-  editState.pfpPreview = null;
-  editState.bgPreview = null;
 
   const game = mode === 'edit' ? games.find((g) => g.id === id) : null;
   $('editForm').reset();
@@ -632,11 +781,12 @@ function openEditor(mode, id = null) {
   $('editTheme').value = game ? game.theme : 'neon';
   $('editPath').value = game ? game.installPath : '';
   $('editDescription').value = game ? game.description : '';
-  setImagePreview($('pfpPreview'), game && game.pfpDataUrl);
-  setImagePreview($('bgPreview'), game && game.backgroundDataUrl);
+  editState.pfpPreview = game && game.pfpDataUrl ? game.pfpDataUrl : null;
+  editState.bgPreview = game && game.backgroundDataUrl ? game.backgroundDataUrl : null;
   $('editName').setCustomValidity('');
-  $('editDialog').showModal();
-  $('editName').focus();
+  previewRefresh();
+  openLayer('editLayer');
+  setTimeout(() => $('editName').focus(), 260);
 }
 
 async function pickImageInto(which) {
@@ -644,22 +794,32 @@ async function pickImageInto(which) {
   if (!p) return;
   if (which === 'pfp') {
     editState.pfp = p;
-    editState.pfpPreview = p;
-    setImagePreview($('pfpPreview'), null, p);
+    editState.pfpPreview = fileUrl(p);
   } else {
     editState.bg = p;
-    editState.bgPreview = p;
-    setImagePreview($('bgPreview'), null, p);
+    editState.bgPreview = fileUrl(p);
   }
+  previewRefresh();
 }
 
-function clearImage(which) {
-  if (which === 'pfp') {
-    editState.pfp = null;
-    setImagePreview($('pfpPreview'), null);
-  } else {
-    editState.bg = null;
-    setImagePreview($('bgPreview'), null);
+function clearImages() {
+  editState.pfp = null;
+  editState.bg = null;
+  editState.pfpPreview = null;
+  editState.bgPreview = null;
+  previewRefresh();
+}
+
+async function useExeIcon() {
+  if (editState.mode !== 'edit') return;
+  try {
+    const updated = await api.extractExeIcon(editState.id);
+    editState.pfp = undefined;
+    editState.pfpPreview = updated.pfpDataUrl;
+    previewRefresh();
+    showToast('Icon taken from the executable');
+  } catch (err) {
+    showToast(String(err && err.message ? err.message : err), true);
   }
 }
 
@@ -685,15 +845,15 @@ async function submitEditor(event) {
         pfpSrc: editState.pfp || null,
         backgroundSrc: editState.bg || null
       });
-      $('editDialog').close();
+      closeLayer('editLayer');
       games = await api.getGames();
       navigate('games');
-      showToast(`${created.title} added to your games folder`);
+      showToast(`${created.title} added to your Game folder`);
     } else {
       if (editState.pfp !== undefined) fields.pfpSrc = editState.pfp;
       if (editState.bg !== undefined) fields.backgroundSrc = editState.bg;
       await api.updateGame(editState.id, fields);
-      $('editDialog').close();
+      closeLayer('editLayer');
       games = await api.getGames();
       refreshViews();
       showToast(`${title} saved`);
@@ -703,23 +863,13 @@ async function submitEditor(event) {
   }
 }
 
-async function removeGame(id) {
-  const game = games.find((g) => g.id === id);
-  if (!game) return;
-  if (!window.confirm(`Remove "${game.title}" from Game Lord? Its folder in the games directory will be deleted.`)) return;
-  await api.removeGame(id);
-  if ($('gameDialog').open) $('gameDialog').close();
-  games = await api.getGames();
-  refreshViews();
-  showToast(`${game.title} removed`);
+/* ---------- window controls ---------- */
+function setFullscreenIcon(on) {
+  $('winFullIcon').setAttribute('href', on ? '#i-exit-fullscreen' : '#i-fullscreen');
+  $('winFull').setAttribute('aria-label', on ? 'Exit full screen' : 'Full screen');
 }
 
 /* ---------- events ---------- */
-function resetHomeFilters() {
-  state.homeQuery = ''; state.homeGenre = 'all'; state.homeSource = 'all';
-  $('homeSearch').value = ''; $('homeGenre').value = 'all'; $('homeSource').value = 'all';
-  if (state.route === 'home') renderHome();
-}
 function resetLibraryFilters() {
   state.libraryQuery = ''; state.libraryGenre = 'all'; state.librarySource = 'all'; state.librarySort = 'recent';
   $('librarySearch').value = ''; $('libraryGenre').value = 'all'; $('librarySource').value = 'all'; $('librarySort').value = 'recent';
@@ -741,29 +891,26 @@ function updateHeaderOnScroll() {
 window.addEventListener('scroll', () => {
   if (!headerTicking) { headerTicking = true; requestAnimationFrame(updateHeaderOnScroll); }
 }, { passive: true });
-$('topbar').addEventListener('focusin', () => document.body.classList.remove('header-hidden'));
-// Scrolling hides the top bar (and its window controls); moving to the very top edge brings it back.
+// Scrolling hides the top bar and its window controls. Moving to the very top edge brings them back.
 document.addEventListener('mousemove', (e) => { if (e.clientY <= 4) document.body.classList.remove('header-hidden'); });
-$('winMin').addEventListener('click', () => api.minimizeWindow());
-$('winMax').addEventListener('click', () => api.toggleMaximizeWindow());
-$('winClose').addEventListener('click', () => api.closeWindow());
+$('topbar').addEventListener('focusin', () => document.body.classList.remove('header-hidden'));
 
 document.addEventListener('click', (event) => {
   let el;
-  if ((el = event.target.closest('[data-go]'))) {
-    if ($('gameDialog').open) $('gameDialog').close();
-    navigate(el.dataset.go); return;
-  }
+  if ((el = event.target.closest('[data-go]'))) { navigate(el.dataset.go); return; }
   if ((el = event.target.closest('[data-launch]'))) { launch(el.dataset.launch); return; }
   if ((el = event.target.closest('[data-edit]'))) {
-    if ($('gameDialog').open) $('gameDialog').close();
-    openEditor('edit', el.dataset.edit); return;
+    closeLayer('gameLayer');
+    openEditor('edit', el.dataset.edit);
+    return;
   }
   if ((el = event.target.closest('[data-remove]'))) { removeGame(el.dataset.remove); return; }
   if ((el = event.target.closest('[data-details]'))) { openDetails(el.dataset.details); return; }
   if ((el = event.target.closest('[data-favorite]'))) { toggleFavorite(el.dataset.favorite); return; }
   if ((el = event.target.closest('[data-chart-days]'))) {
-    state.chartDays = Number(el.dataset.chartDays); renderPlaytime(); return;
+    state.chartDays = Number(el.dataset.chartDays);
+    renderPlaytime();
+    return;
   }
   if ((el = event.target.closest('[data-detail-chart-days]'))) {
     state.detailChartDays = Number(el.dataset.detailChartDays);
@@ -772,7 +919,17 @@ document.addEventListener('click', (event) => {
     renderChart('detailChart', { days: state.detailChartDays, gameId: currentGameId });
     return;
   }
-  if ((el = event.target.closest('[data-close]'))) { $(el.dataset.close).close(); }
+  if ((el = event.target.closest('[data-close]'))) { closeLayer(el.dataset.close); }
+});
+
+// Clicking the dimmed backdrop closes a layer (except the Game folder setup, which must be answered).
+document.querySelectorAll('.layer').forEach((layer) => {
+  layer.addEventListener('mousedown', (e) => {
+    if (e.target === layer && layer.id !== 'setupLayer') {
+      if (layer.id === 'confirmLayer') settleConfirm(false);
+      else closeLayer(layer.id);
+    }
+  });
 });
 
 document.querySelectorAll('[data-route]').forEach((b) => b.addEventListener('click', () => navigate(b.dataset.route)));
@@ -786,14 +943,10 @@ document.querySelectorAll('[data-layout]').forEach((b) => b.addEventListener('cl
   state.layout = b.dataset.layout; renderLibrary();
 }));
 
-$('homeSearch').addEventListener('input', (e) => { state.homeQuery = e.target.value; renderHome(); });
-$('homeGenre').addEventListener('change', (e) => { state.homeGenre = e.target.value; renderHome(); });
-$('homeSource').addEventListener('change', (e) => { state.homeSource = e.target.value; renderHome(); });
 $('librarySearch').addEventListener('input', (e) => { state.libraryQuery = e.target.value; renderLibrary(); });
 $('libraryGenre').addEventListener('change', (e) => { state.libraryGenre = e.target.value; renderLibrary(); });
 $('librarySource').addEventListener('change', (e) => { state.librarySource = e.target.value; renderLibrary(); });
 $('librarySort').addEventListener('change', (e) => { state.librarySort = e.target.value; renderLibrary(); });
-$('resetHomeFilters').addEventListener('click', resetHomeFilters);
 $('resetLibraryFilters').addEventListener('click', resetLibraryFilters);
 
 $('pageAction').addEventListener('click', () => {
@@ -803,67 +956,98 @@ $('pageAction').addEventListener('click', () => {
 $('featuredOpen').addEventListener('click', (e) => openDetails(e.currentTarget.dataset.details));
 
 $('editForm').addEventListener('submit', submitEditor);
-$('editName').addEventListener('input', (e) => e.target.setCustomValidity(''));
+$('editName').addEventListener('input', (e) => { e.target.setCustomValidity(''); previewRefresh(); });
+$('editTheme').addEventListener('change', previewRefresh);
+$('editPath').addEventListener('input', previewRefresh);
 $('pickExe').addEventListener('click', async () => {
   const p = await api.pickExecutable();
-  if (p) $('editPath').value = p;
+  if (!p) return;
+  $('editPath').value = p;
+  // In the add window, use the executable's file name as the starting title.
+  if (editState.mode === 'add' && !$('editName').value.trim()) {
+    $('editName').value = p.split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
+  }
+  previewRefresh();
 });
 $('pickPfp').addEventListener('click', () => pickImageInto('pfp'));
 $('pickBg').addEventListener('click', () => pickImageInto('bg'));
-$('clearPfp').addEventListener('click', () => clearImage('pfp'));
-$('clearBg').addEventListener('click', () => clearImage('bg'));
+$('clearImages').addEventListener('click', clearImages);
+$('useExeIcon').addEventListener('click', useExeIcon);
 
+$('confirmOk').addEventListener('click', () => settleConfirm(true));
+$('confirmCancel').addEventListener('click', () => settleConfirm(false));
+
+$('setupChoose').addEventListener('click', async () => {
+  $('setupError').hidden = true;
+  await chooseGamesLocation();
+});
 $('openFolder').addEventListener('click', async () => {
   const err = await api.openGamesFolder();
   if (err) showToast(err, true);
 });
 $('changeFolder').addEventListener('click', chooseGamesLocation);
-$('setupChoose').addEventListener('click', async () => {
-  $('setupError').hidden = true;
-  await chooseGamesLocation();
-});
 
 $('menuToggle').addEventListener('click', () => setNavigation(!$('sidebar').classList.contains('open')));
 $('navScrim').addEventListener('click', () => setNavigation(false));
 
-$('gameDialog').addEventListener('close', () => { currentGameId = null; });
-['gameDialog', 'editDialog'].forEach((id) => {
-  $(id).addEventListener('click', (e) => { if (e.target === $(id)) $(id).close(); });
+// Window controls. Minimize, full screen, and close all work while a layer is open.
+$('winMin').addEventListener('click', () => api.minimizeWindow());
+$('winFull').addEventListener('click', () => api.toggleFullscreen());
+$('winClose').addEventListener('click', () => api.closeWindow());
+api.getWindowState().then((s) => setFullscreenIcon(s.fullscreen));
+api.onWindowState((s) => setFullscreenIcon(s.fullscreen));
+api.onWindowClosing(() => {
+  document.body.classList.add('closing');
+  setTimeout(() => api.confirmClose(), 240);
+});
+
+document.body.addEventListener('animationend', (e) => {
+  if (e.target === document.body) document.body.classList.remove('app-enter');
 });
 
 document.addEventListener('keydown', (event) => {
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' &&
-      !$('gameDialog').open && !$('editDialog').open) {
-    event.preventDefault();
-    if (state.route === 'home') $('homeSearch').focus();
-    else if (state.route === 'games' || state.route === 'favorites') $('librarySearch').focus();
-    else { navigate('games'); setTimeout(() => $('librarySearch').focus(), 50); }
+  if (event.key === 'Escape') {
+    const top = topLayer();
+    if (top === 'confirmLayer') settleConfirm(false);
+    else if (top && top !== 'setupLayer') closeLayer(top);
+    else setNavigation(false);
+    return;
   }
-  if (event.key === 'Escape') setNavigation(false);
+  if (event.key === 'F11') {
+    event.preventDefault();
+    api.toggleFullscreen();
+    return;
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !topLayer()) {
+    event.preventDefault();
+    navigate('games');
+    setTimeout(() => $('librarySearch').focus(), 50);
+  }
 });
 
 window.addEventListener('hashchange', () => { state.route = routeFromHash(); renderRoute(); });
 window.addEventListener('resize', () => { if (window.innerWidth > 900) setNavigation(false); });
 
 api.onPlaytimeUpdated(async () => {
-  // A tracked game has just closed: pull fresh totals from the games folder.
+  // A tracked game has closed: take its final totals from the Game folder.
   activeSession = null;
   games = await api.getGames();
   refreshViews();
   showToast('Session saved to playtime');
 });
-
-// Live ticking: refresh timers every second while a session runs.
-setInterval(() => {
-  if (!activeSession) return;
+api.onPlaytimeSaved(async () => {
+  // Periodic checkpoint while a game runs: refresh totals without re-rendering the page.
+  games = await api.getGames();
   updateSessionUI();
-  timerTicks++;
-  if (timerTicks % 10 === 0 && $('gameDialog').open && currentGameId) {
-    renderChart('detailChart', { days: state.detailChartDays, gameId: currentGameId });
-  }
+});
+
+// Live ticking while a session runs.
+setInterval(() => {
+  if (activeSession) updateSessionUI();
 }, 1000);
 
 reload().then(() => {
   if (!location.hash) history.replaceState(null, '', '#home');
+  state.route = routeFromHash();
   renderRoute();
 });
