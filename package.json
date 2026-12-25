@@ -11,7 +11,9 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win --x64",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "dist:dir": "electron-builder --win dir --x64 --publish never",
+    "dist:installer": "electron-builder --win nsis --x64 --publish never"
   },
   "build": {
     "appId": "com.gamelord.app",
