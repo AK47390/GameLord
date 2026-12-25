@@ -1687,63 +1687,73 @@ body.closing { opacity: 0; }
 .preview-cover.dragging, .preview-pfp.dragging { cursor: grabbing; }
 
 /* ================= Intro: 8 seconds on every launch ================= */
+/* Crown animation: renderer/vendor/crown-intro.js (source in renderer/intro-src). */
 .intro {
   position: fixed;
   inset: 0;
   z-index: 100;
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 14px;
   overflow: hidden;
-  background: radial-gradient(ellipse at center, #1a1407 0%, #05060a 65%);
+  background: radial-gradient(ellipse at 50% 40%, #172339, #06080d 72%);
   opacity: 0;
 }
 .intro.play { opacity: 1; }
-.intro.leave { animation: intro-out .7s ease forwards; }
-.intro-glow {
+.intro-scene,
+.intro-flash {
   position: absolute;
-  width: 760px;
-  height: 760px;
-  border-radius: 50%;
-  background: radial-gradient(circle, #e7bb6933, transparent 60%);
-  animation: glow-breathe 8s ease-in-out forwards;
+  inset: 0;
 }
-.intro-crown {
-  position: relative;
-  width: 230px;
-  height: 230px;
-  overflow: visible;
-  filter: drop-shadow(0 0 22px #e7bb6977);
+.intro-scene canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.intro-flash {
+  z-index: 1;
+  background: radial-gradient(circle at 50% 42%, #fff8e0, #ffe7a6 40%, #ffe7a600 75%);
+  opacity: 0;
+  pointer-events: none;
+}
+.intro-title,
+.intro-sub,
+.intro-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  margin: 0;
+  text-align: center;
 }
 .intro-title {
-  position: relative;
+  top: 68%;
   color: #f4e6c4;
   font-size: 40px;
   font-weight: 800;
   letter-spacing: 14px;
   opacity: 0;
-  animation: fade-up 1.2s ease 3.5s forwards;
+  text-shadow: 0 0 18px #e7bb6959;
 }
 .intro-sub {
-  position: relative;
+  top: calc(68% + 44px);
   color: #c7b68d;
   font-size: 13px;
   letter-spacing: 2px;
   opacity: 0;
-  animation: fade-up 1.2s ease 4.2s forwards;
 }
 .intro-bar {
-  position: relative;
+  top: calc(68% + 84px);
   width: 260px;
   height: 2px;
-  margin-top: 18px;
+  margin-left: auto;
+  margin-right: auto;
   overflow: hidden;
   background: #2a2112;
   border-radius: 2px;
   opacity: 0;
   animation: fade-up .6s ease 1s forwards;
 }
+/* Fallback when WebGL cannot start: show the text without the animation. */
+.intro.static .intro-title,
+.intro.static .intro-sub { opacity: 1; }
 .intro-bar span {
   position: absolute;
   inset: 0;
@@ -1756,11 +1766,6 @@ body.closing { opacity: 0; }
   to { opacity: 1; transform: none; }
 }
 @keyframes sweep { to { transform: translateX(100%); } }
-@keyframes glow-breathe {
-  0%, 100% { transform: scale(.9); opacity: .6; }
-  50% { transform: scale(1.08); opacity: 1; }
-}
-@keyframes intro-out { to { opacity: 0; } }
 
 /* ================= Page transitions ================= */
 .page-enter { animation: page-in .42s cubic-bezier(.2,.7,.2,1) both; }

@@ -1277,8 +1277,19 @@ function setFullscreenIcon(on) {
 function playIntro() {
   const intro = $('intro');
   intro.classList.add('play');
-  setTimeout(() => intro.classList.add('leave'), 7300);
-  setTimeout(() => { intro.hidden = true; }, 8000);
+  const hide = () => { intro.hidden = true; };
+  const timer = setTimeout(hide, 8000); // safety net if the animation stalls
+  const fallback = () => intro.classList.add('static'); // text only, no WebGL
+  if (!window.CrownIntro) {
+    fallback();
+    return;
+  }
+  window.CrownIntro.play({
+    container: $('introScene'),
+    title: $('introTitle'),
+    sub: $('introSub'),
+    flash: $('introFlash')
+  }).then(() => { clearTimeout(timer); hide(); }, fallback);
 }
 
 /* ---------- events ---------- */
