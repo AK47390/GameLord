@@ -42,29 +42,44 @@ function normalizeProcess(row) {
     name: String(row.Name || ''),
     path: String(row.ExecutablePath || ''),
     memMB: Math.round(((Number(row.WorkingSetSize) || 0) / 1048576) * 10) / 10,
-    cpuTicks: (Number(row.KernelModeTime) || 0) + (Number(row.UserModeTime) || 0) // 100 ns units
+    cpuTicks: (Number(row.KernelModeTime) || 0) + (Number(row.UserModeTime) || 0), // 100 ns units
+    created: row.Created ? Date.parse(row.Created) || 0 : 0
   };
 }
 
-/** Calls back with every process: { pid, name, path, memMB, cpuTicks }. */
+/**
+ * Calls back with every process { pid, name, path, memMB, cpuTicks, created } and the pid of the
+ * foreground (in front) window's process, or 0 when that cannot be read.
+ */
 function listWindowsProcesses(callback) {
   if (process.platform !== 'win32') return callback(new Error('Process listing needs Windows.'), []);
-  const script = 'Get-CimInstance Win32_Process | Select-Object ProcessId,Name,ExecutablePath,WorkingSetSize,KernelModeTime,UserModeTime | ConvertTo-Json -Compress';
+  const script = [
+    "$ErrorActionPreference = 'SilentlyContinue'",
+    '$fg = 0',
+    'try {',
+    "  if (-not ('GameLord.Win32' -as [type])) { Add-Type -Namespace GameLord -Name Win32 -MemberDefinition '[DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);' }",
+    '  $h = [GameLord.Win32]::GetForegroundWindow()',
+    '  [uint32]$p = 0',
+    '  [void][GameLord.Win32]::GetWindowThreadProcessId($h, [ref]$p)',
+    '  $fg = [int]$p',
+    '} catch { $fg = 0 }',
+    "$procs = @(Get-CimInstance Win32_Process | Select-Object ProcessId,Name,ExecutablePath,WorkingSetSize,KernelModeTime,UserModeTime,@{N='Created';E={ if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString('o') } else { $null } }})",
+    '[pscustomobject]@{ Foreground = $fg; Processes = $procs } | ConvertTo-Json -Compress -Depth 4'
+  ].join('\n');
   execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
     { windowsHide: true, timeout: 15000, maxBuffer: 32 * 1024 * 1024 }, (err, stdout) => {
-      if (err) return callback(err, []);
-      let rows;
+      if (err) return callback(err, [], 0);
+      let data;
       try {
-        rows = JSON.parse(String(stdout).trim() || '[]');
+        data = JSON.parse(String(stdout).trim() || '{}');
       } catch {
-        return callback(new Error('Could not read the process list.'), []);
+        return callback(new Error('Could not read the process list.'), [], 0);
       }
-      if (!Array.isArray(rows)) rows = [rows];
-      callback(null, rows.map(normalizeProcess).filter(Boolean));
+      if (Array.isArray(data)) data = { Processes: data, Foreground: 0 };
+      const rows = Array.isArray(data.Processes) ? data.Processes : (data.Processes ? [data.Processes] : []);
+      callback(null, rows.map(normalizeProcess).filter(Boolean), Number(data.Foreground) || 0);
     });
 }
-
-/* ---------- pure helpers (tested) ---------- */
 
 /** True when a file path is inside the folder `dir` (Windows paths, case-insensitive). */
 function isUnder(filePath, dir) {
@@ -82,37 +97,30 @@ function cpuPercent(prevTicks, nowTicks, ms) {
 }
 
 /**
- * Decides the session state after one poll. Pure, so the launcher cases can be tested.
- * s: { childAlive, launcher, quick, seen, lastSeen, exitedAt }
- *   launcher  the user marked this game as starting through a launcher
- *   quick     the launched program exited within QUICK_EXIT_MS of starting (a hand-off is likely)
- *   seen      a game process has been found at some point in this session
+ * Decides the session state after one poll. Pure, so the rules can be tested.
+ * Heartbeat rule: the session is alive while the launched program or a game process is alive.
+ * It ends once it has been quiet for longer than its tolerance, counted from the last moment it was alive.
+ *   launcher game, no game seen yet: tolerance HANDOFF_WAIT_MS (the game may start late)
+ *   everything else:                 tolerance GRACE_MS
+ * s: { childAlive, launcher, seen, lastSeen }
  * Phases:
  *   running    the launched program or a game process is alive
- *   following  launcher games only: the launcher handed off and no game process has appeared yet
- *   closing    nothing from the game folder is running any more; the session is about to end
+ *   following  launcher game: the launcher is gone, no game yet, still within the hand-off wait
+ *   closing    nothing is alive, the session is inside its tolerance and about to end
  * Returns { phase, seen, lastSeen, finish }.
  */
 function nextState(s, now, gameRunning) {
-  if (s.childAlive) {
-    return { phase: 'running', seen: s.seen || gameRunning, lastSeen: gameRunning ? now : s.lastSeen, finish: false };
-  }
-  if (gameRunning) {
-    return { phase: 'running', seen: true, lastSeen: now, finish: false };
-  }
-  if (!s.seen) {
-    // The program has gone and no game process is running yet.
-    if (!s.launcher) {
-      // Not a launcher game, so there is nothing to wait for.
-      return { phase: 'closing', seen: false, lastSeen: s.lastSeen, finish: true };
-    }
-    // A launcher game: it may close at any time after handing off (launchers such as HoYoPlay can
-    // stay open for minutes while they update, then close as they start the game). So wait, however long it was open.
-    const waited = now - s.exitedAt;
-    return { phase: 'following', seen: false, lastSeen: s.lastSeen, finish: waited > HANDOFF_WAIT_MS };
-  }
-  // The game was running and is now gone. Give it a short grace period before ending.
-  return { phase: 'closing', seen: true, lastSeen: s.lastSeen, finish: now - s.lastSeen > GRACE_MS };
+  const alive = Boolean(s.childAlive || gameRunning);
+  const seen = Boolean(s.seen || gameRunning);
+  if (alive) return { phase: 'running', seen, lastSeen: now, finish: false };
+  const waitingForHandOff = Boolean(s.launcher) && !seen;
+  const tolerance = waitingForHandOff ? HANDOFF_WAIT_MS : GRACE_MS;
+  return {
+    phase: waitingForHandOff ? 'following' : 'closing',
+    seen,
+    lastSeen: s.lastSeen,
+    finish: now - s.lastSeen > tolerance
+  };
 }
 
 /** Add time segments to a game's daily history, splitting sessions at midnight. */
@@ -226,7 +234,7 @@ function tick() {
   const launch = activeLaunch;
   if (!launch || launch.polling) return;
   launch.polling = true;
-  lister((err, procs) => {
+  lister((err, procs, foregroundPid) => {
     launch.polling = false;
     if (activeLaunch !== launch) return;
     const now = Date.now();
@@ -235,9 +243,20 @@ function tick() {
       addEvent(`Could not read the process list: ${err.message}`);
     }
     const exeLower = (launch.exeName || '').toLowerCase();
-    const under = (err ? [] : procs).filter((p) => isUnder(p.path, launch.dir));
-    const gameProcs = under.filter((p) => p.name.toLowerCase() !== exeLower);
+    const fg = Number(foregroundPid) > 0 ? Number(foregroundPid) : 0;
+    const all = err ? [] : procs;
+    const isLaunched = (p) => p.pid === launch.childPid || p.name.toLowerCase() === exeLower;
+    // A game whose path is hidden (anti-cheat often hides it) is recognised when it is the window in
+    // front and started after this session did. Such a process cannot be matched by folder.
+    const isForegroundGame = (p) => p.pid === fg && !p.path && p.created >= launch.start - 5000;
+    const under = all.filter((p) => isLaunched(p) || isUnder(p.path, launch.dir) || isForegroundGame(p));
+    const gameProcs = under.filter((p) => !isLaunched(p));
     const gameRunning = gameProcs.length > 0;
+    const frontGame = gameProcs.find((p) => p.pid === fg);
+    if (frontGame && !launch.frontNoted) {
+      launch.frontNoted = true;
+      addEvent(`Game window in front: ${frontGame.name}`);
+    }
 
     const prev = launch.prevTicks || new Map();
     const elapsed = now - (launch.prevAt || now);
@@ -248,7 +267,7 @@ function tick() {
         path: p.path,
         memMB: p.memMB,
         cpuPct: cpuPercent(prev.get(p.pid), p.cpuTicks, elapsed),
-        role: p.name.toLowerCase() === exeLower ? 'Launched program' : 'Game process'
+        role: isLaunched(p) ? 'Launched program' : (p.pid === fg ? 'Game process (in front)' : 'Game process')
       }))
       .sort((a, b) => b.memMB - a.memMB)
       .slice(0, MAX_PROCESSES);
@@ -260,8 +279,7 @@ function tick() {
       addEvent(`Game process found: ${[...new Set(gameProcs.map((p) => p.name))].join(', ')}`);
     }
     const r = nextState({
-      childAlive: launch.childAlive, launcher: launch.launcher, quick: launch.quick, seen: launch.seen,
-      lastSeen: launch.lastSeen, exitedAt: launch.exitedAt
+      childAlive: launch.childAlive, launcher: launch.launcher, seen: launch.seen, lastSeen: launch.lastSeen
     }, now, gameRunning);
     launch.seen = r.seen;
     launch.lastSeen = r.lastSeen;
@@ -297,11 +315,13 @@ function launch(game) {
     dir: path.dirname(game.installPath),
     exeName: isScript ? null : path.basename(game.installPath),
     launcher: Boolean(game.launcher),
+    childPid: child.pid,
     childAlive: true,
     exitedAt: 0,
     quick: false,
     seen: false,
-    lastSeen: 0,
+    lastSeen: now,
+    frontNoted: false,
     phase: 'running',
     checkpoints: [],
     events: [],
@@ -354,5 +374,5 @@ module.exports = {
   recordSession, launch, stopAndSave,
   // exported for tests
   isUnder, cpuPercent, nextState, normalizeProcess, pollNow: tick,
-  QUICK_EXIT_MS, HANDOFF_WAIT_MS, GRACE_MS
+  HANDOFF_WAIT_MS, GRACE_MS
 };

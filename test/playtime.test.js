@@ -26,65 +26,57 @@ test.after(() => { Module._load = originalLoad; });
 const playtime = require('../src/playtime.js');
 const { nextState, isUnder, cpuPercent, normalizeProcess, HANDOFF_WAIT_MS, GRACE_MS } = playtime;
 
-/* ---------- pure policy ---------- */
+/* ---------- pure policy: heartbeat rule ---------- */
 
-test('a game that is not a launcher game is never "following", whatever the timing', () => {
-  const base = { childAlive: false, launcher: false, seen: false, lastSeen: 0, exitedAt: 0 };
-  for (const quick of [true, false]) {
-    for (const now of [1_000, 60_000, 400_000]) {
-      const r = nextState({ ...base, quick }, now, false);
-      assert.notEqual(r.phase, 'following', `quick=${quick} now=${now}`);
-      assert.equal(r.finish, true, 'nothing to wait for, so it ends at once');
-    }
-  }
-  const afterGame = nextState({ ...base, seen: true, lastSeen: 0 }, 5_000, false);
-  assert.equal(afterGame.phase, 'closing');
-  assert.equal(afterGame.finish, false, 'short grace period while the game closes');
-  assert.equal(nextState({ ...base, seen: true, lastSeen: 0 }, GRACE_MS + 1, false).finish, true);
+test('a non-launcher game ends once it has been quiet for the grace period, never "following"', () => {
+  const base = { childAlive: false, launcher: false, seen: false, lastSeen: 100_000 };
+  const r = nextState(base, 105_000, false);
+  assert.equal(r.phase, 'closing');
+  assert.equal(r.finish, false, 'still inside the grace period');
+  assert.equal(nextState(base, 100_000 + GRACE_MS + 1000, false).finish, true);
 });
 
-test('a launcher that stayed open for minutes (HoYoPlay updating) still waits for the game', () => {
-  const s = { childAlive: false, launcher: true, quick: false, seen: false, lastSeen: 0, exitedAt: 0 };
-  const r = nextState(s, 10_000, false);
-  assert.equal(r.phase, 'following');
-  assert.equal(r.finish, false);
-  assert.equal(nextState(s, 10_000 + HANDOFF_WAIT_MS + 1000, false).finish, true);
-  assert.equal(nextState(s, 10_000, true).phase, 'running', 'game found: recording');
-});
-
-test('a quick launcher hand-off stays open until the game process appears', () => {
-  const s = { childAlive: false, launcher: true, quick: true, seen: false, lastSeen: 0, exitedAt: 0 };
-  const waiting = nextState(s, 60_000, false);
+test('a launcher that hands off waits for the game, up to the hand-off wait', () => {
+  // The launcher was alive until 100 s, then exited.
+  const s = { childAlive: false, launcher: true, seen: false, lastSeen: 100_000 };
+  const waiting = nextState(s, 160_000, false);
   assert.equal(waiting.phase, 'following');
   assert.equal(waiting.finish, false);
-  const started = nextState(s, 150_000, true); // game starts 150 s after the launcher exited
+  assert.equal(nextState(s, 100_000 + HANDOFF_WAIT_MS + 1000, false).finish, true);
+  const started = nextState(s, 250_000, true);
   assert.equal(started.phase, 'running');
   assert.equal(started.seen, true);
   assert.equal(started.finish, false);
 });
 
-test('the session ends only after the game has been gone for the grace period', () => {
-  const s = { childAlive: false, quick: true, seen: true, lastSeen: 200_000, exitedAt: 0 };
+test('a HoYoPlay-style launcher that stays open for minutes still waits after it closes', () => {
+  // Alive (updating) until 600 s, closed at 610 s. The tolerance counts from the last moment it was alive.
+  const alive = nextState({ childAlive: true, launcher: true, seen: false, lastSeen: 0 }, 600_000, false);
+  assert.equal(alive.phase, 'running');
+  assert.equal(alive.lastSeen, 600_000);
+  const closed = { childAlive: false, launcher: true, seen: false, lastSeen: alive.lastSeen };
+  assert.equal(nextState(closed, 610_000, false).phase, 'following');
+  assert.equal(nextState(closed, 600_000 + HANDOFF_WAIT_MS - 1000, false).finish, false);
+  assert.equal(nextState(closed, 600_000 + HANDOFF_WAIT_MS + 1000, false).finish, true);
+});
+
+test('after the game was seen, a launcher game ends after the grace period, not the hand-off wait', () => {
+  const s = { childAlive: false, launcher: true, seen: true, lastSeen: 200_000 };
+  assert.equal(nextState(s, 200_000 + GRACE_MS - 1000, false).phase, 'closing');
   assert.equal(nextState(s, 200_000 + GRACE_MS - 1000, false).finish, false);
   assert.equal(nextState(s, 200_000 + GRACE_MS + 1000, false).finish, true);
 });
 
-test('a launcher that never leads to a game ends after the hand-off wait', () => {
-  const s = { childAlive: false, launcher: true, quick: true, seen: false, lastSeen: 0, exitedAt: 0 };
-  assert.equal(nextState(s, HANDOFF_WAIT_MS - 1000, false).finish, false);
-  assert.equal(nextState(s, HANDOFF_WAIT_MS + 1000, false).finish, true);
-});
-
-test('a long run that exits with no game process ends at once', () => {
-  const s = { childAlive: false, quick: false, seen: false, lastSeen: 0, exitedAt: 0 };
-  assert.equal(nextState(s, 1000, false).finish, true);
-});
-
 test('the session stays running while the launched program is alive', () => {
-  const s = { childAlive: true, quick: false, seen: false, lastSeen: 0, exitedAt: 0 };
-  const r = nextState(s, 500_000, false);
+  const r = nextState({ childAlive: true, launcher: false, seen: false, lastSeen: 0 }, 500_000, false);
   assert.equal(r.phase, 'running');
   assert.equal(r.finish, false);
+});
+
+test('a game process found in the folder keeps the session running', () => {
+  const r = nextState({ childAlive: false, launcher: false, seen: false, lastSeen: 0 }, 500_000, true);
+  assert.equal(r.phase, 'running');
+  assert.equal(r.seen, true);
 });
 
 test('a game is recognised only from the game folder', () => {
@@ -103,7 +95,7 @@ test('cpu share is computed from two samples', () => {
 
 test('process rows from Windows are normalised', () => {
   const p = normalizeProcess({ ProcessId: 42, Name: 'Game.exe', ExecutablePath: 'C:\\G\\Game.exe', WorkingSetSize: 1048576 * 3, KernelModeTime: 10, UserModeTime: 5 });
-  assert.deepEqual(p, { pid: 42, name: 'Game.exe', path: 'C:\\G\\Game.exe', memMB: 3, cpuTicks: 15 });
+  assert.deepEqual(p, { pid: 42, name: 'Game.exe', path: 'C:\\G\\Game.exe', memMB: 3, cpuTicks: 15, created: 0 });
   assert.equal(normalizeProcess({}), null);
 });
 
@@ -119,11 +111,14 @@ test('a game that is not marked as a launcher game ends when it exits', async ()
   playtime.setProcessLister((cb) => cb(null, []));
   let ended = null;
   playtime.setNotifier((channel, payload) => { if (channel === 'playtime-updated') ended = payload; });
-  // No launcher flag: the program exits quickly and nothing else is running, so the session must end now.
+  // No launcher flag: the program exits and nothing else runs, so the session ends after the grace period.
   assert.equal(playtime.launch({ id: 'direct', installPath: exe, launcher: false }).launched, true);
   await new Promise((resolve) => {
-    const wait = setInterval(() => { if (ended) { clearInterval(wait); resolve(); } }, 20);
+    const wait = setInterval(() => { if (playtime.getActiveSession()?.phase === 'closing') { clearInterval(wait); resolve(); } }, 20);
   });
+  fakeNow += GRACE_MS + 1000;
+  playtime.pollNow();
+  assert.ok(ended, 'the end is reported');
   Date.now = realNow;
   assert.equal(playtime.getActiveSession(), null);
   fs.rmSync(dir, { recursive: true, force: true });
@@ -186,5 +181,68 @@ test('launcher, then game, then close: the session follows all three', async () 
   assert.ok(ended.seconds >= 150 && ended.seconds < 170, `counted ${ended.seconds}s`);
   // Phases in order: following (launcher gone), running (game found), following (game closed).
   assert.deepEqual(phases.filter((p, i) => i === 0 || p !== phases[i - 1]), ['following', 'running', 'closing']);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a game with a hidden path is recognised only when it is in front and started during the session', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gl-front-'));
+  const exe = path.join(dir, 'launcher.bat');
+  fs.writeFileSync(exe, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+
+  let fakeNow = Date.now();
+  const realNow = Date.now;
+  Date.now = () => fakeNow;
+  test.after(() => { Date.now = realNow; });
+
+  let procs = [];
+  let front = 0;
+  playtime.setProcessLister((cb) => cb(null, procs, front));
+  const phases = [];
+  playtime.setNotifier((channel, payload) => { if (channel === 'playtime-phase') phases.push(payload.phase); });
+
+  assert.equal(playtime.launch({ id: 'hidden', installPath: exe, launcher: true }).launched, true);
+  await new Promise((resolve) => {
+    const wait = setInterval(() => { if (phases.includes('following')) { clearInterval(wait); resolve(); } }, 20);
+  });
+
+  // A protected game (path hidden), started after the session, is in front: it counts.
+  fakeNow += 60_000;
+  procs = [{ pid: 77, name: 'Protected-Game.exe', path: '', memMB: 900, cpuTicks: 0, created: fakeNow - 5_000 }];
+  front = 77;
+  playtime.pollNow();
+  assert.equal(playtime.getActiveSession().phase, 'running');
+  assert.ok(playtime.monitorSnapshot().events.some((e) => e.text === 'Game window in front: Protected-Game.exe'));
+  assert.ok(playtime.monitorSnapshot().processes.some((p) => p.pid === 77 && p.role === 'Game process (in front)'));
+
+  // The same kind of process is in front but was started before the session: not the game.
+  procs = [{ pid: 88, name: 'Elevated.exe', path: '', memMB: 50, cpuTicks: 0, created: 1 }];
+  front = 88;
+  playtime.pollNow();
+  assert.ok(!playtime.monitorSnapshot().processes.some((p) => p.pid === 88), 'an earlier process in front is ignored');
+  playtime.stopAndSave();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a visible app in front outside the game folder is never counted as the game', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gl-browser-'));
+  const exe = path.join(dir, 'launcher.bat');
+  fs.writeFileSync(exe, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  let fakeNow = Date.now();
+  const realNow = Date.now;
+  Date.now = () => fakeNow;
+  test.after(() => { Date.now = realNow; });
+
+  const browser = { pid: 55, name: 'browser.exe', path: 'C:\\Program Files\\Browser\\browser.exe', memMB: 300, cpuTicks: 0, created: fakeNow + 1000 };
+  playtime.setProcessLister((cb) => cb(null, [browser], 55));
+  let phase = null;
+  playtime.setNotifier((channel, payload) => { if (channel === 'playtime-phase') phase = payload.phase; });
+  assert.equal(playtime.launch({ id: 'browser-test', installPath: exe, launcher: true }).launched, true);
+  await new Promise((resolve) => {
+    const wait = setInterval(() => { if (phase === 'following') { clearInterval(wait); resolve(); } }, 20);
+  });
+  fakeNow += 30_000;
+  playtime.pollNow();
+  assert.equal(playtime.getActiveSession().phase, 'following', 'a browser in front does not start recording');
+  playtime.stopAndSave();
   fs.rmSync(dir, { recursive: true, force: true });
 });
