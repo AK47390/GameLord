@@ -4,12 +4,14 @@
 // Layout: <chosen location>/Game/<game title>/meta.json plus pictures.
 const path = require('path');
 const fs = require('fs');
+const { pathToFileURL } = require('url');
 const { nativeImage } = require('electron');
 
 const GAME_FOLDER_NAME = 'Game';
 const VALID_GENRES = ['RPG', 'Action', 'Adventure', 'Strategy', 'Racing', 'Visual Novel'];
 const VALID_THEMES = ['ember', 'neon', 'gold', 'ocean', 'shadow', 'space'];
 const MAX_TAGS = 12;
+const DEFAULT_FOCUS = { x: 50, y: 50, zoom: 1 };
 const THUMB_WIDTH = 480;
 
 const lib = { gamesRoot: null, games: [] };
@@ -71,6 +73,17 @@ function sanitizeTags(value) {
   return out.slice(0, MAX_TAGS);
 }
 
+/** Where an image is centred (x, y in percent) and how far it is zoomed (1 to 3). */
+function sanitizeFocus(value) {
+  const v = value && typeof value === 'object' ? value : {};
+  const clamp = (n, lo, hi, fallback) => (Number.isFinite(Number(n)) ? Math.min(hi, Math.max(lo, Number(n))) : fallback);
+  return {
+    x: clamp(v.x, 0, 100, DEFAULT_FOCUS.x),
+    y: clamp(v.y, 0, 100, DEFAULT_FOCUS.y),
+    zoom: Math.round(clamp(v.zoom, 1, 3, DEFAULT_FOCUS.zoom) * 100) / 100
+  };
+}
+
 function sanitizeRating(value) {
   const n = Math.round(Number(value));
   return n >= 1 && n <= 5 ? n : 0;
@@ -91,8 +104,16 @@ function fileToDataUrl(file) {
   }
 }
 
-function readImageField(game, field) {
-  return game[field] ? fileToDataUrl(path.join(gameDir(game), game[field])) : null;
+/** A file:// link to a picture. The renderer loads it directly, so nothing is copied over IPC. */
+function imageLink(game, field) {
+  if (!game[field]) return null;
+  const file = path.join(gameDir(game), game[field]);
+  try {
+    // The version in the query makes the browser reload a picture after it is replaced.
+    return `${pathToFileURL(file).href}?v=${Math.floor(fs.statSync(file).mtimeMs)}`;
+  } catch {
+    return null;
+  }
 }
 
 function totalSecondsOf(game) {
@@ -112,6 +133,9 @@ function serialize(game) {
     notes: game.notes || '',
     rating: game.rating || 0,
     tags: game.tags || [],
+    hidden: Boolean(game.hidden),
+    bgFocus: game.bgFocus || DEFAULT_FOCUS,
+    pfpFocus: game.pfpFocus || DEFAULT_FOCUS,
     source: game.source,
     favorite: Boolean(game.favorite),
     added: game.added,
@@ -119,9 +143,10 @@ function serialize(game) {
     history: game.history || {},
     archivedSeconds: game.archivedSeconds || 0,
     totalSeconds: totalSecondsOf(game),
-    pfpDataUrl: readImageField(game, 'pfp'),
-    backgroundDataUrl: readImageField(game, 'background'),
-    thumbDataUrl: readImageField(game, 'thumb') || readImageField(game, 'background')
+    pfpUrl: imageLink(game, 'pfp'),
+    backgroundUrl: imageLink(game, 'background'),
+    // Small copy for the grid. It is a data URL so the colour extraction can read its pixels.
+    thumbDataUrl: game.thumb ? fileToDataUrl(path.join(gameDir(game), game.thumb)) : null
   };
 }
 
@@ -137,6 +162,9 @@ function saveGame(game) {
     notes: game.notes,
     rating: game.rating,
     tags: game.tags,
+    hidden: game.hidden,
+    bgFocus: game.bgFocus,
+    pfpFocus: game.pfpFocus,
     source: game.source,
     favorite: game.favorite,
     added: game.added,
@@ -232,6 +260,9 @@ function loadGamesFromDisk() {
       notes: typeof meta.notes === 'string' ? meta.notes : '',
       rating: sanitizeRating(meta.rating),
       tags: sanitizeTags(meta.tags),
+      hidden: Boolean(meta.hidden),
+      bgFocus: sanitizeFocus(meta.bgFocus),
+      pfpFocus: sanitizeFocus(meta.pfpFocus),
       source: meta.source === 'built-in' ? 'built-in' : 'imported',
       favorite: Boolean(meta.favorite),
       added: Number(meta.added) || Date.now(),
@@ -259,7 +290,7 @@ function activateGamesRoot(root) {
 module.exports = {
   lib, GAME_FOLDER_NAME, VALID_GENRES, VALID_THEMES, MAX_TAGS,
   dateKey, safeFolderName, uniqueFolderName, gameDir, byId, requireFolder,
-  sanitizeHistory, sanitizeTags, sanitizeRating, totalSecondsOf,
+  sanitizeHistory, sanitizeTags, sanitizeRating, sanitizeFocus, DEFAULT_FOCUS, totalSecondsOf,
   serialize, saveGame, renameFolderForTitle, setImage, clearImage,
   loadGamesFromDisk, activateGamesRoot
 };

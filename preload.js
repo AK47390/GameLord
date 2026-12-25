@@ -37,6 +37,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getGamesFolder: () => ipcRenderer.invoke('get-games-folder'),
   openGamesFolder: () => ipcRenderer.invoke('open-games-folder'),
 
+  // vault
+  getVaultState: () => ipcRenderer.invoke('vault-state'),
+  createVaultPin: (pin) => ipcRenderer.invoke('vault-create-pin', pin),
+  checkVaultPin: (pin) => ipcRenderer.invoke('vault-check-pin', pin),
+
   // folder scan and backups
   scanFolder: () => ipcRenderer.invoke('scan-folder'),
   exportBackup: () => ipcRenderer.invoke('export-backup'),

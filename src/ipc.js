@@ -9,8 +9,9 @@ const { scanForGames } = require('./scan');
 const { exportLibrary, importLibrary } = require('./transfer');
 const { readConfig, writeConfig } = require('./config');
 const win = require('./window');
+const vault = require('./vault');
 
-const { lib, GAME_FOLDER_NAME, VALID_GENRES, VALID_THEMES, MAX_TAGS, byId, requireFolder } = library;
+const { lib, GAME_FOLDER_NAME, VALID_GENRES, VALID_THEMES, byId, requireFolder } = library;
 
 const isImage = (p) => /\.(png|jpe?g|gif|webp|bmp)$/i.test(p || '');
 
@@ -82,6 +83,9 @@ function registerIpc() {
       notes: String(fields.notes || '').slice(0, 5000),
       rating: library.sanitizeRating(fields.rating),
       tags: library.sanitizeTags(fields.tags),
+      hidden: Boolean(fields.hidden),
+      bgFocus: library.sanitizeFocus(fields.bgFocus),
+      pfpFocus: library.sanitizeFocus(fields.pfpFocus),
       source: 'imported',
       favorite: false,
       added: Date.now(),
@@ -114,11 +118,20 @@ function registerIpc() {
     if (Array.isArray(fields.tags)) game.tags = library.sanitizeTags(fields.tags);
     if (typeof fields.installPath === 'string') game.installPath = fields.installPath.trim();
     if (typeof fields.favorite === 'boolean') game.favorite = fields.favorite;
+    if (typeof fields.hidden === 'boolean') game.hidden = fields.hidden;
+    if (fields.bgFocus) game.bgFocus = library.sanitizeFocus(fields.bgFocus);
+    if (fields.pfpFocus) game.pfpFocus = library.sanitizeFocus(fields.pfpFocus);
 
     for (const [key, field] of [['pfpSrc', 'pfp'], ['backgroundSrc', 'background']]) {
       if (fields[key] === undefined) continue;
       if (fields[key] === null) library.clearImage(game, field);
-      else if (fs.existsSync(fields[key])) library.setImage(game, field, fields[key]);
+      else if (fs.existsSync(fields[key])) {
+        library.setImage(game, field, fields[key]);
+        // A new picture starts centred, unless the editor sent a focus for it.
+        if (!fields[field === 'pfp' ? 'pfpFocus' : 'bgFocus']) {
+          game[field === 'pfp' ? 'pfpFocus' : 'bgFocus'] = { ...library.DEFAULT_FOCUS };
+        }
+      }
     }
     library.saveGame(game);
     return library.serialize(game);
@@ -148,6 +161,11 @@ function registerIpc() {
     if (!(await extractIcon(game))) fail('Could not read an icon from this executable.');
     return library.serialize(game);
   });
+
+  // ----- vault -----
+  ipcMain.handle('vault-state', () => ({ hasPin: vault.hasPin() }));
+  ipcMain.handle('vault-create-pin', (_e, pin) => vault.setPin(pin));
+  ipcMain.handle('vault-check-pin', (_e, pin) => vault.checkPin(pin));
 
   // ----- launching -----
   ipcMain.handle('launch-game', (_e, id) => playtime.launch(byId(id)));

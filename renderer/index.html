@@ -8,6 +8,15 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body class="app-enter">
+  <a class="skip-link" href="#workspace">Skip to content</a>
+  <div class="drag-strip" aria-hidden="true"></div>
+  <div class="intro" id="intro" aria-hidden="true">
+    <div class="intro-glow"></div>
+    <img class="intro-crown" src="../assets/icon.png" alt="">
+    <h1 class="intro-title">GAME LORD</h1>
+    <p class="intro-sub">Your games. Your time.</p>
+    <div class="intro-bar"><span></span></div>
+  </div>
   <svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
     <symbol id="i-crown" viewBox="0 0 24 24"><path d="M3 6l5 4 4-6 4 6 5-4-2 13H5L3 6Z"/><path d="M6 22h12"/></symbol>
     <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10l9-7 9 7v10H3V10Z"/><path d="M9 20v-7h6v7"/></symbol>
@@ -32,32 +41,15 @@
     <symbol id="i-minimize" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
     <symbol id="i-fullscreen" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
     <symbol id="i-exit-fullscreen" viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+    <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.7-1.5"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-6-5.2-6-10a6 6 0 1 1 12 0c0 4.8-6 10-6 10Z"/><circle cx="12" cy="11" r="2"/></symbol>
   </svg>
 
   <div class="app-shell">
-    <header class="topbar" id="topbar">
-      <div class="topbar-left">
-        <button type="button" class="menu-toggle" id="menuToggle" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false">
-          <svg class="icon" aria-hidden="true"><use href="#i-menu"></use></svg>
-        </button>
-      </div>
-      <div class="topbar-right">
-        <button type="button" class="live-session" id="liveSession" data-go="playtime" hidden aria-label="View automatic playtime tracking">
-          <span class="session-pulse"></span>
-          <span id="liveSessionName"></span>
-          <strong id="liveSessionTime">00:00:00</strong>
-        </button>
-        <div class="window-controls" aria-label="Window controls">
-          <button type="button" class="win-btn" id="winMin" aria-label="Minimize"><svg class="icon" aria-hidden="true"><use href="#i-minimize"></use></svg></button>
-          <button type="button" class="win-btn" id="winFull" aria-label="Exit full screen"><svg class="icon" aria-hidden="true"><use href="#i-exit-fullscreen" id="winFullIcon"></use></svg></button>
-          <button type="button" class="win-btn win-close" id="winClose" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
-        </div>
-      </div>
-    </header>
-
-    <div class="nav-scrim" id="navScrim" aria-hidden="true"></div>
-
-    <aside class="sidebar" id="sidebar" aria-label="Archive navigation">
+    <aside class="sidebar" id="sidebar" aria-label="Main navigation">
       <nav>
         <div class="nav-section">
           <div class="sidebar-label">EXPLORE</div>
@@ -65,6 +57,7 @@
           <button type="button" class="nav-item" data-route="games"><svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg> All games <span class="nav-count" id="allCount">0</span></button>
           <button type="button" class="nav-item" data-route="favorites"><svg class="icon" aria-hidden="true"><use href="#i-heart"></use></svg> Favorites <span class="nav-count" id="favoriteCount">0</span></button>
           <button type="button" class="nav-item" data-route="playtime"><svg class="icon" aria-hidden="true"><use href="#i-chart"></use></svg> Playtime</button>
+          <button type="button" class="nav-item vault-nav" data-route="vault"><svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg> Vault <span class="nav-count" id="vaultCount" hidden>0</span></button>
         </div>
         <div class="nav-section">
           <div class="sidebar-label">GENRES</div>
@@ -82,25 +75,34 @@
       </nav>
 
       <div class="sidebar-bottom">
-        <div class="settings-block">
-          <div class="sidebar-label">Settings</div>
-          <button type="button" class="nav-item" id="openFolder"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg> Open Game folder</button>
-          <button type="button" class="nav-item" id="changeFolder"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg> Change Game folder</button>
-          <button type="button" class="nav-item" id="scanFolder"><svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg> Scan a folder for games</button>
-          <button type="button" class="nav-item" id="exportBackup"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg> Export backup</button>
-          <button type="button" class="nav-item" id="importBackup"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg> Import backup</button>
-        </div>
+        <button type="button" class="nav-item settings-button" id="openSettings" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-gear"></use></svg> Settings</button>
       </div>
     </aside>
 
-    <main class="workspace">
+    <!-- Window controls: hover the top-right corner to reveal them. -->
+    <div class="window-dock" id="windowDock">
+      <div class="window-controls" role="group" aria-label="Window controls">
+        <button type="button" class="win-btn" id="winMin" aria-label="Minimize"><svg class="icon" aria-hidden="true"><use href="#i-minimize"></use></svg></button>
+        <button type="button" class="win-btn" id="winFull" aria-label="Exit full screen"><svg class="icon" aria-hidden="true"><use href="#i-exit-fullscreen" id="winFullIcon"></use></svg></button>
+        <button type="button" class="win-btn win-close" id="winClose" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
+      </div>
+    </div>
+
+    <main class="workspace" id="workspace" tabindex="-1">
       <header class="page-heading">
         <div>
           <div class="eyebrow" id="pageEyebrow">GAME ARCHIVE</div>
           <h1 id="pageTitle">The Game Kingdom</h1>
           <p id="pageSubtitle">A place for every world worth playing.</p>
         </div>
-        <button type="button" class="primary-button" id="pageAction"></button>
+        <div class="heading-actions">
+          <button type="button" class="quest-pill" id="liveSession" data-go="playtime" hidden aria-label="A game is running. Open the quest log.">
+            <span class="quest-pulse" aria-hidden="true"></span>
+            <span class="quest-name" id="liveSessionName"></span>
+            <strong id="liveSessionTime">00:00:00</strong>
+          </button>
+          <button type="button" class="primary-button" id="pageAction"></button>
+        </div>
       </header>
 
       <section id="homePage">
@@ -189,7 +191,21 @@
         </div>
       </section>
 
+      <section id="vaultPage" hidden>
+        <p class="vault-note">Hidden games live here. They stay out of every other page until you unhide them.</p>
+        <div class="game-grid" id="vaultGames"></div>
+        <div class="empty-state" id="vaultEmpty" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg>
+          <h3>The vault is empty</h3>
+          <p>Open a game, press Edit, and tick “Hide in Vault” to move it here.</p>
+        </div>
+      </section>
+
       <section id="playtimePage" hidden>
+        <div class="stats-toolbar">
+          <p class="stats-scope" id="statsScope">Showing visible games.</p>
+          <button type="button" class="secondary-button" id="statsUnlock"><svg class="icon" aria-hidden="true"><use href="#i-unlock"></use></svg> <span id="statsUnlockText">Unlock</span></button>
+        </div>
         <div class="stats-grid">
           <div class="stat-card">
             <div><span class="stat-label">ALL-TIME PLAYTIME</span><strong class="stat-value" id="statAllTime">0m</strong></div>
@@ -285,6 +301,15 @@
             <button type="button" class="text-button" id="clearImages">Remove images</button>
           </div>
           <p class="media-hint" id="mediaHint">Without a picture, the icon from the game's executable is used.</p>
+          <div class="adjust-panel" id="adjustPanel" hidden>
+            <div class="segmented" role="group" aria-label="Choose which image to adjust">
+              <button type="button" class="active" data-adjust="bg">Background</button>
+              <button type="button" data-adjust="pfp">Profile picture</button>
+            </div>
+            <label class="range-label" for="editZoom">Zoom <output id="zoomOut" for="editZoom">1.00×</output></label>
+            <input type="range" id="editZoom" min="1" max="3" step="0.01" value="1">
+            <p class="media-hint">Drag the preview to choose the part that shows.</p>
+          </div>
         </aside>
 
         <section class="editor-fields">
@@ -323,6 +348,10 @@
             <label for="editNotes">Personal notes <span>(optional)</span></label>
             <textarea id="editNotes" maxlength="5000" placeholder="Where you left off, what to try next…"></textarea>
           </div>
+          <label class="check-row" for="editHidden">
+            <input type="checkbox" id="editHidden">
+            <span>Hide in Vault <small>(moves the game behind your PIN)</small></span>
+          </label>
           <div class="field">
             <label for="editDescription">Description <span>(optional)</span></label>
             <textarea id="editDescription" name="description" maxlength="2000" placeholder="What is this world about?"></textarea>
@@ -352,6 +381,65 @@
         <button type="button" class="secondary-button" id="scanCancel">Cancel</button>
         <button type="button" class="primary-button" id="scanAdd" disabled>Add selected</button>
       </footer>
+    </div>
+  </div>
+
+  <div class="layer" id="pinLayer" hidden>
+    <form class="layer-card pin-card" id="pinForm" role="dialog" aria-modal="true" aria-labelledby="pinTitle">
+      <span class="eyebrow" id="pinEyebrow">Vault</span>
+      <h2 id="pinTitle">Enter your PIN</h2>
+      <p class="confirm-text" id="pinText"></p>
+      <div class="pin-field">
+        <label for="pinInput">PIN</label>
+        <input id="pinInput" type="password" inputmode="numeric" autocomplete="off" maxlength="8" required>
+      </div>
+      <div class="pin-field" id="pinConfirmRow" hidden>
+        <label for="pinConfirm">Repeat PIN</label>
+        <input id="pinConfirm" type="password" inputmode="numeric" autocomplete="off" maxlength="8">
+      </div>
+      <p class="setup-error" id="pinError" role="alert" hidden></p>
+      <div class="form-actions">
+        <button type="button" class="secondary-button" id="pinCancel">Cancel</button>
+        <button type="submit" class="primary-button" id="pinSubmit">Unlock</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="layer" id="settingsLayer" hidden>
+    <div class="layer-card settings-card" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <header class="editor-head">
+        <div>
+          <span class="eyebrow">Preferences</span>
+          <h2 id="settingsTitle">Settings</h2>
+        </div>
+        <button type="button" class="inline-close" data-close="settingsLayer" aria-label="Close settings"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
+      </header>
+      <div class="settings-body">
+        <section class="settings-group">
+          <h3>Game folder</h3>
+          <p class="settings-path" id="settingsFolder"></p>
+          <div class="settings-actions">
+            <button type="button" class="secondary-button" id="openFolder"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg> Open folder</button>
+            <button type="button" class="secondary-button" id="changeFolder"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg> Change folder</button>
+          </div>
+        </section>
+        <section class="settings-group">
+          <h3>Library</h3>
+          <p>Find games in a folder, or move your library to another computer.</p>
+          <div class="settings-actions">
+            <button type="button" class="secondary-button" id="scanFolder"><svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg> Scan a folder</button>
+            <button type="button" class="secondary-button" id="exportBackup"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg> Export backup</button>
+            <button type="button" class="secondary-button" id="importBackup"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg> Import backup</button>
+          </div>
+        </section>
+        <section class="settings-group">
+          <h3>Vault</h3>
+          <p>Hidden games stay behind your PIN. Locking it again hides them right away.</p>
+          <div class="settings-actions">
+            <button type="button" class="secondary-button" id="lockVault"><svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg> Lock now</button>
+          </div>
+        </section>
+      </div>
     </div>
   </div>
 

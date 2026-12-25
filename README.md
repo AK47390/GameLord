@@ -36,18 +36,11 @@ npm start          # run in development
 npm test           # unit tests for the library, backups, folder scan, and playtime splitting
 ```
 
-## Installer and code signing
+## Installer
 
 `npm run dist` produces an installer (`dist/GameLord-Setup-<version>.exe`) and an unpacked build.
 The installer lets you choose the install folder and does not delete your library on uninstall.
-
-Code signing is optional. To sign the app in GitHub Actions, add two repository secrets:
-
-- `WIN_CSC_LINK`: your code-signing certificate (`.pfx`), base64-encoded or as a URL
-- `WIN_CSC_KEY_PASSWORD`: the certificate password
-
-Without these secrets, the build is unsigned and the workflow says so in its log. The publisher name is
-"Master Mango".
+The app is not code-signed. The publisher name is "Master Mango".
 
 ## Building the Windows app
 

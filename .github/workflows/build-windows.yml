@@ -12,12 +12,6 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 45
-    env:
-      # Signing only happens when the repository secrets below are set.
-      # Without them the build is produced unsigned, and auto-discovery of certificates on the runner is off.
-      CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-      CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -55,11 +49,10 @@ jobs:
           npm run dist:installer 2>&1 | Tee-Object -FilePath logs/installer-build.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Report signing and installer status
+      - name: Report installer status
         if: always()
         shell: pwsh
         run: |
-          if ($env:CSC_LINK) { Write-Host "Code signing certificate provided." } else { Write-Host "No code signing certificate: the build is unsigned." }
           if ("${{ steps.installer.outcome }}" -eq "success") { Write-Host "Installer built." } else { Write-Host "Installer NOT built. See the installer-build-log artifact." }
 
       - name: Upload build artifacts

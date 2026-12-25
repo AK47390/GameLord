@@ -31,6 +31,7 @@ function createWindow() {
     backgroundColor: '#0b0e14',
     title: 'Game Lord',
     frame: false,
+    thickFrame: true, // keeps Windows resize and snap behaviour without the native title bar
     icon: path.join(__dirname, '..', 'assets', 'icon.png'),
     autoHideMenuBar: true,
     webPreferences: {
