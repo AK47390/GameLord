@@ -11,10 +11,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 30
-    env:
-      # No code-signing certificate is configured, so skip signing discovery.
-      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    timeout-minutes: 45
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -28,8 +25,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build Windows app
-        run: npm run dist
+      - name: Run tests
+        run: npm test
+
+      # The portable folder build is required. If it fails, the job fails.
+      - name: Build Windows app folder
+        run: npm run dist:dir
 
       - name: Package output as zip
         shell: pwsh
@@ -37,11 +38,38 @@ jobs:
           $version = (Get-Content package.json | ConvertFrom-Json).version
           Compress-Archive -Path "dist/win-unpacked/*" -DestinationPath "dist/GameLord-$version-win-x64.zip"
 
+      # The installer is built separately so a problem there cannot block the zip.
+      # Its full log is uploaded below either way.
+      - name: Build installer (NSIS)
+        id: installer
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path logs | Out-Null
+          npm run dist:installer 2>&1 | Tee-Object -FilePath logs/installer-build.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Report installer status
+        if: always()
+        shell: pwsh
+        run: |
+          if ("${{ steps.installer.outcome }}" -eq "success") { Write-Host "Installer built." } else { Write-Host "Installer NOT built. See the installer-build-log artifact." }
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: GameLord-windows-x64
           path: |
             dist/*.zip
+            dist/*.exe
           if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload installer build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-build-log
+          path: logs/installer-build.log
+          if-no-files-found: ignore
           retention-days: 14

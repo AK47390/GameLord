@@ -30,10 +30,22 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getActiveSession: () => ipcRenderer.invoke('get-active-session'),
   onPlaytimeUpdated: on('playtime-updated'),
   onPlaytimeSaved: on('playtime-saved'),
+  onPlaytimePhase: on('playtime-phase'),
+  openMonitor: () => ipcRenderer.invoke('open-monitor'),
 
   // pickers and folders
   pickExecutable: () => ipcRenderer.invoke('pick-executable'),
   pickImage: () => ipcRenderer.invoke('pick-image'),
   getGamesFolder: () => ipcRenderer.invoke('get-games-folder'),
-  openGamesFolder: () => ipcRenderer.invoke('open-games-folder')
+  openGamesFolder: () => ipcRenderer.invoke('open-games-folder'),
+
+  // vault
+  getVaultState: () => ipcRenderer.invoke('vault-state'),
+  createVaultPin: (pin) => ipcRenderer.invoke('vault-create-pin', pin),
+  checkVaultPin: (pin) => ipcRenderer.invoke('vault-check-pin', pin),
+
+  // folder scan and backups
+  scanFolder: () => ipcRenderer.invoke('scan-folder'),
+  exportBackup: () => ipcRenderer.invoke('export-backup'),
+  importBackup: () => ipcRenderer.invoke('import-backup')
 });

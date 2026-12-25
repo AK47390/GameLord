@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: file:">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Game Lord - Process monitor</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="monitor-body">
+  <svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+    <symbol id="i-minimize" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  </svg>
+  <div class="mon-app">
+    <header class="mon-titlebar">
+      <div class="mon-brand">
+        <img src="../assets/icon.png" alt="" width="20" height="20">
+        <span class="mon-brand-name">GAME LORD</span>
+        <span class="mon-brand-page">Process monitor</span>
+      </div>
+      <div class="mon-controls">
+        <button type="button" class="win-btn" id="monMin" aria-label="Minimize"><svg class="icon" aria-hidden="true"><use href="#i-minimize"></use></svg></button>
+        <button type="button" class="win-btn win-close" id="monClose" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
+      </div>
+    </header>
+
+    <main class="monitor" aria-labelledby="monTitle">
+      <section class="mon-hero">
+        <div class="mon-hero-text">
+          <span class="eyebrow" id="monEyebrow">Live session</span>
+          <h1 id="monTitle">Waiting for a session</h1>
+          <p class="mon-folder" id="monFolder">Start a game from Game Lord and this window shows what is running.</p>
+        </div>
+        <span class="quest-badge idle" id="monPhase">Idle</span>
+      </section>
+
+      <section class="mon-stats" aria-label="Session figures">
+        <div class="mon-stat"><span class="mon-stat-label">Elapsed</span><strong id="monElapsed">00:00:00</strong></div>
+        <div class="mon-stat"><span class="mon-stat-label">Save points</span><strong id="monSaves">0</strong></div>
+        <div class="mon-stat"><span class="mon-stat-label">Last poll</span><strong id="monPoll">-</strong></div>
+        <div class="mon-stat"><span class="mon-stat-label">Launched</span><strong id="monLaunched">-</strong></div>
+      </section>
+
+      <div class="mon-columns">
+        <section class="mon-card" aria-labelledby="monProcTitle">
+          <header class="mon-card-head"><h2 id="monProcTitle">Game folder processes</h2><span class="mon-count" id="monProcCount">0</span></header>
+          <ul class="mon-procs" id="monProcesses"><li class="mon-empty">No session is being recorded.</li></ul>
+        </section>
+
+        <section class="mon-card" aria-labelledby="monLogTitle">
+          <header class="mon-card-head"><h2 id="monLogTitle">Event log</h2></header>
+          <ol class="mon-timeline" id="monEvents" aria-live="polite"><li class="mon-empty">Nothing yet.</li></ol>
+        </section>
+      </div>
+
+      <section class="mon-card" aria-labelledby="monSaveTitle">
+        <header class="mon-card-head"><h2 id="monSaveTitle">Save points</h2><span class="mon-count">every minute</span></header>
+        <ol class="waymarks mon-waymarks" id="monSavePoints" aria-label="Save points this session"><li class="waymark pending"><span class="waymark-stone" aria-hidden="true"></span><span>None yet</span></li></ol>
+      </section>
+
+      <footer class="mon-foot" id="monFoot">Reads the process list from Windows every few seconds. Only processes running from the game's folder are listed.</footer>
+    </main>
+  </div>
+  <script src="monitor.js"></script>
+</body>
+</html>

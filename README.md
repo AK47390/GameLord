@@ -14,6 +14,14 @@ It is built from the Game Lord "Archive" concept: Home, All games, Favorites, an
   automatically and saved when the process exits.
 - **Playtime statistics.** Daily charts (7 and 30 days), today / last 7 days / all-time totals, and a per-game breakdown.
 - Favorites, search, filters, and a grid/list library view.
+- **Ratings, notes, and tags.** Rate each game, write personal notes, and add tags. Each tag appears under
+  Collections in the sidebar.
+- **Scan a folder for games.** Settings → *Scan a folder for games* finds `.exe` files. Review the list, then add
+  only the ones you approve.
+- **Backups.** Settings → *Export backup* copies the whole Game folder. *Import backup* adds games from a backup
+  (games that clash with an existing id get a new one).
+- **Launchers.** If a game starts through a launcher that exits right away, Game Lord keeps tracking until the
+  game's executable closes (Windows).
 
 ## Development
 
@@ -21,6 +29,18 @@ It is built from the Game Lord "Archive" concept: Home, All games, Favorites, an
 npm install
 npm start          # run in development
 ```
+
+## Tests
+
+```bash
+npm test           # unit tests for the library, backups, folder scan, and playtime splitting
+```
+
+## Installer
+
+`npm run dist` produces an installer (`dist/GameLord-Setup-<version>.exe`) and an unpacked build.
+The installer lets you choose the install folder and does not delete your library on uninstall.
+The app is not code-signed. The publisher name is "Master Mango".
 
 ## Building the Windows app
 
