@@ -3,66 +3,85 @@
 // Shows the live session that main/playtime.js reports. Every number comes from that snapshot.
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-
-const PHASE_LABEL = {
-  running: 'Recording',
-  following: 'Following launcher',
-  idle: 'Idle'
+const clockTime = (ms) => new Date(ms).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const clock = (totalSeconds) => {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((v) => String(v).padStart(2, '0')).join(':');
+};
+const PHASE = {
+  running: { label: 'Recording', badge: '' },
+  following: { label: 'Following launcher', badge: 'following' }
 };
 
 let snapshot = null;
 let snapshotAt = 0;
 
-function clock(totalSeconds) {
-  const s = Math.max(0, Math.floor(totalSeconds));
-  return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((v) => String(v).padStart(2, '0')).join(':');
+$('monMin').addEventListener('click', () => window.monitorAPI.minimize());
+$('monClose').addEventListener('click', () => window.monitorAPI.close());
+
+function renderEmpty() {
+  $('monTitle').textContent = 'Waiting for a session';
+  $('monFolder').textContent = 'Start a game from Game Lord and this window shows what is running.';
+  $('monPhase').textContent = 'Idle';
+  $('monPhase').className = 'quest-badge idle';
+  $('monElapsed').textContent = '00:00:00';
+  $('monSaves').textContent = '0';
+  $('monPoll').textContent = '-';
+  $('monLaunched').textContent = '-';
+  $('monProcCount').textContent = '0';
+  $('monProcesses').innerHTML = '<li class="mon-empty">No session is being recorded.</li>';
+  $('monEvents').innerHTML = '<li class="mon-empty">Nothing yet.</li>';
+  $('monSavePoints').innerHTML = '<li class="waymark pending"><span class="waymark-stone" aria-hidden="true"></span><span>None yet</span></li>';
 }
 
-function clockTime(ms) {
-  return new Date(ms).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+function renderProcesses(list) {
+  $('monProcCount').textContent = String(list.length);
+  $('monProcesses').innerHTML = list.length
+    ? list.map((p) => {
+      const cpu = Math.max(0, Math.min(100, Number(p.cpuPct) || 0));
+      const role = p.role === 'Launched program' ? 'role-launched' : 'role-game';
+      return `<li class="mon-proc" title="${esc(p.path)}">
+        <div class="mon-proc-top"><span class="mon-proc-name">${esc(p.name)}</span><span class="mon-role ${role}">${esc(p.role)}</span></div>
+        <div class="mon-proc-bottom">
+          <span class="mon-proc-meta">PID ${esc(p.pid)} · ${esc(Number(p.memMB).toFixed(1))} MB</span>
+          <span class="mon-cpu"><span class="mon-cpu-bar" aria-hidden="true"><span style="width:${cpu}%"></span></span><span class="mon-cpu-value">${esc(Number(p.cpuPct).toFixed(1))}% CPU</span></span>
+        </div>
+      </li>`;
+    }).join('')
+    : '<li class="mon-empty">No process from this folder is running right now.</li>';
+}
+
+function renderEvents(events) {
+  $('monEvents').innerHTML = events.length
+    ? events.map((e) => `<li class="mon-event"><span class="mon-dot" aria-hidden="true"></span><div><time>${esc(clockTime(e.at))}</time><p>${esc(e.text)}</p></div></li>`).join('')
+    : '<li class="mon-empty">Nothing yet.</li>';
+}
+
+function renderSaves(checkpoints) {
+  $('monSavePoints').innerHTML = checkpoints.length
+    ? checkpoints.slice(-12).map((t) => `<li class="waymark"><span class="waymark-stone" aria-hidden="true"></span><time datetime="${new Date(t).toISOString()}">${esc(new Date(t).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' }))}</time></li>`).join('')
+    : '<li class="waymark pending"><span class="waymark-stone" aria-hidden="true"></span><span>None yet</span></li>';
 }
 
 function render(s) {
   snapshot = s;
   snapshotAt = Date.now();
-  if (!s) {
-    $('monTitle').textContent = 'Waiting for a session';
-    $('monFolder').textContent = 'Start a game from Game Lord and this window shows what is running.';
-    $('monPhase').textContent = 'Idle';
-    $('monPhase').className = 'quest-badge idle';
-    $('monElapsed').textContent = '00:00:00';
-    $('monSaves').textContent = '0';
-    $('monPoll').textContent = '-';
-    $('monLaunched').textContent = '-';
-    $('monProcesses').innerHTML = '<tr><td colspan="5" class="mon-empty">No session is being recorded.</td></tr>';
-    $('monEvents').innerHTML = '<li class="mon-empty">Nothing yet.</li>';
-    return;
-  }
+  if (!s) return renderEmpty();
 
+  const phase = PHASE[s.phase] || PHASE.running;
   $('monTitle').textContent = s.title || 'Game session';
   $('monFolder').textContent = s.folder ? `Folder: ${s.folder}` : '';
-  $('monPhase').textContent = PHASE_LABEL[s.phase] || 'Recording';
-  $('monPhase').className = `quest-badge ${s.phase === 'following' ? 'following' : ''}`;
+  $('monPhase').textContent = phase.label;
+  $('monPhase').className = `quest-badge ${phase.badge}`;
   $('monSaves').textContent = String((s.checkpoints || []).length);
-  $('monLaunched').textContent = s.exeName ? `${s.exeName} · ${s.launchedAlive ? 'running' : 'exited'}` : '-';
-
-  const rows = (s.processes || []).map((p) => `<tr>
-      <td class="mon-name" title="${esc(p.path)}">${esc(p.name)}</td>
-      <td>${esc(p.pid)}</td>
-      <td>${esc(p.cpuPct.toFixed(1))}%</td>
-      <td>${esc(p.memMB.toFixed(1))} MB</td>
-      <td>${esc(p.role)}</td>
-    </tr>`).join('');
-  $('monProcesses').innerHTML = rows || `<tr><td colspan="5" class="mon-empty">No process from this folder is running right now.</td></tr>`;
-
-  $('monEvents').innerHTML = (s.events || []).length
-    ? s.events.map((e) => `<li><time>${esc(clockTime(e.at))}</time><span>${esc(e.text)}</span></li>`).join('')
-    : '<li class="mon-empty">Nothing yet.</li>';
-
-  const polled = s.lastPoll ? Math.round((Date.now() - s.lastPoll) / 1000) : null;
-  $('monPoll').textContent = polled === null ? 'waiting…' : `${polled}s ago`;
+  const launched = s.exeName ? `${s.exeName}` : 'Direct start';
+  const state = s.launchedAlive ? 'running' : 'closed';
+  $('monLaunched').textContent = s.launcher ? `${launched} · launcher, ${state}` : `${launched} · ${state}`;
+  renderProcesses(s.processes || []);
+  renderEvents(s.events || []);
+  renderSaves(s.checkpoints || []);
   $('monFoot').textContent = `Reads the process list from Windows every ${s.pollEverySeconds} seconds. `
-    + 'Only processes running from the game\'s folder are listed.';
+    + "Only processes running from the game's folder are listed.";
   tickElapsed();
 }
 

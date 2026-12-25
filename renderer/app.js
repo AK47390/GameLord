@@ -1052,6 +1052,7 @@ function openEditor(mode, id = null) {
   $('editTags').value = game ? game.tags.join(', ') : '';
   $('editNotes').value = game ? game.notes : '';
   $('editHidden').checked = game ? game.hidden : false;
+  $('editLauncher').checked = game ? Boolean(game.launcher) : false;
   editState.pfpPreview = game && game.pfpUrl ? game.pfpUrl : null;
   editState.bgPreview = game && game.backgroundUrl ? game.backgroundUrl : null;
   editState.bgFocus = { ...DEFAULT_FOCUS, ...(game ? game.bgFocus : {}) };
@@ -1152,6 +1153,7 @@ async function submitEditor(event) {
     tags: parseTags($('editTags').value),
     notes: $('editNotes').value.trim(),
     hidden: $('editHidden').checked,
+    launcher: $('editLauncher').checked,
     bgFocus: editState.bgFocus,
     pfpFocus: editState.pfpFocus
   };

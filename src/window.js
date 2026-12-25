@@ -35,6 +35,8 @@ function openMonitor() {
     backgroundColor: '#0b0e14',
     title: 'Game Lord - Process monitor',
     icon: path.join(__dirname, '..', 'assets', 'icon.png'),
+    frame: false,       // the page draws its own title bar in the app's style
+    thickFrame: true,   // keeps Windows resize and snap behaviour
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, '..', 'monitor-preload.js'),
@@ -50,6 +52,10 @@ function openMonitor() {
 
 function closeMonitor() {
   if (monitorIsOpen()) monitorWindow.close();
+}
+
+function minimizeMonitor() {
+  if (monitorIsOpen()) monitorWindow.minimize();
 }
 
 function sendToMonitor(channel, payload) {
@@ -98,4 +104,4 @@ function createWindow() {
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 }
 
-module.exports = { createWindow, getWindow, sendToRenderer, windowFrom, confirmClose, openMonitor, closeMonitor, sendToMonitor };
+module.exports = { createWindow, getWindow, sendToRenderer, windowFrom, confirmClose, openMonitor, closeMonitor, minimizeMonitor, sendToMonitor };

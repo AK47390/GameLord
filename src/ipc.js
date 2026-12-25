@@ -90,6 +90,7 @@ function registerIpc() {
       favorite: false,
       added: Date.now(),
       installPath: String(fields.installPath || '').trim(),
+      launcher: Boolean(fields.launcher),
       pfp: null, background: null, thumb: null,
       history: {}, archivedSeconds: 0
     };
@@ -117,6 +118,7 @@ function registerIpc() {
     if (fields.rating !== undefined) game.rating = library.sanitizeRating(fields.rating);
     if (Array.isArray(fields.tags)) game.tags = library.sanitizeTags(fields.tags);
     if (typeof fields.installPath === 'string') game.installPath = fields.installPath.trim();
+    if (typeof fields.launcher === 'boolean') game.launcher = fields.launcher;
     if (typeof fields.favorite === 'boolean') game.favorite = fields.favorite;
     if (typeof fields.hidden === 'boolean') game.hidden = fields.hidden;
     if (fields.bgFocus) game.bgFocus = library.sanitizeFocus(fields.bgFocus);
@@ -172,6 +174,8 @@ function registerIpc() {
   ipcMain.handle('get-active-session', () => playtime.getActiveSession());
   ipcMain.handle('get-monitor-snapshot', () => playtime.monitorSnapshot());
   ipcMain.handle('open-monitor', () => { win.openMonitor(); return true; });
+  ipcMain.handle('monitor-minimize', () => win.minimizeMonitor());
+  ipcMain.handle('monitor-close', () => win.closeMonitor());
 
   // ----- scan -----
   ipcMain.handle('scan-folder', async () => {

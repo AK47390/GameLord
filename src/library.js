@@ -140,6 +140,7 @@ function serialize(game) {
     favorite: Boolean(game.favorite),
     added: game.added,
     installPath: game.installPath || '',
+    launcher: Boolean(game.launcher),
     history: game.history || {},
     archivedSeconds: game.archivedSeconds || 0,
     totalSeconds: totalSecondsOf(game),
@@ -169,6 +170,7 @@ function saveGame(game) {
     favorite: game.favorite,
     added: game.added,
     installPath: game.installPath,
+    launcher: Boolean(game.launcher),
     pfp: game.pfp,
     background: game.background,
     thumb: game.thumb,
@@ -202,13 +204,23 @@ function removeFile(dir, name) {
 
 /** Small JPEG copy of a background, so the library grid loads quickly. */
 function makeThumb(srcPath, dir) {
+  const ext = (path.extname(srcPath) || '.png').toLowerCase();
   try {
     const img = nativeImage.createFromPath(srcPath);
-    if (img.isEmpty()) return null;
-    const { width } = img.getSize();
-    const small = width > THUMB_WIDTH ? img.resize({ width: THUMB_WIDTH }) : img;
-    fs.writeFileSync(path.join(dir, 'thumb.jpg'), small.toJPEG(82));
-    return 'thumb.jpg';
+    if (!img.isEmpty()) {
+      const { width } = img.getSize();
+      const small = width > THUMB_WIDTH ? img.resize({ width: THUMB_WIDTH }) : img;
+      fs.writeFileSync(path.join(dir, 'thumb.jpg'), small.toJPEG(82));
+      return 'thumb.jpg';
+    }
+  } catch {
+    // fall through to the copy below
+  }
+  // The system cannot decode some formats (WebP, GIF, BMP). Keep the file as it is, so the card still gets its effect.
+  try {
+    const name = `thumb${ext}`;
+    fs.copyFileSync(srcPath, path.join(dir, name));
+    return name;
   } catch {
     return null;
   }
@@ -267,6 +279,7 @@ function loadGamesFromDisk() {
       favorite: Boolean(meta.favorite),
       added: Number(meta.added) || Date.now(),
       installPath: typeof meta.installPath === 'string' ? meta.installPath : '',
+      launcher: Boolean(meta.launcher),
       pfp: typeof meta.pfp === 'string' ? meta.pfp : null,
       background: typeof meta.background === 'string' ? meta.background : null,
       thumb: typeof meta.thumb === 'string' ? meta.thumb : null,

@@ -167,6 +167,7 @@ function monitorSnapshot() {
     startedAt: l.start,
     elapsedSeconds: Math.floor((now - l.start) / 1000),
     launchedAlive: l.childAlive,
+    launcher: l.launcher,
     lastPoll: l.lastPoll,
     pollEverySeconds: POLL_MS / 1000,
     checkpoints: l.checkpoints.slice(-20),
@@ -278,6 +279,7 @@ function launch(game) {
     lastActive: now,
     dir: path.dirname(game.installPath),
     exeName: isScript ? null : path.basename(game.installPath),
+    launcher: Boolean(game.launcher),
     childAlive: true,
     exitedAt: 0,
     quick: false,
@@ -308,8 +310,10 @@ function launch(game) {
     l.childAlive = false;
     l.exitedAt = Date.now();
     l.lastActive = l.exitedAt;
-    l.quick = l.exitedAt - l.start < QUICK_EXIT_MS;
-    addEvent(`${l.exeName || 'The program'} exited after ${Math.round((l.exitedAt - l.start) / 1000)}s`);
+    // Only a game marked as a launcher game may hand off. Any other program that exits is simply finished.
+    l.quick = l.launcher && l.exitedAt - l.start < QUICK_EXIT_MS;
+    addEvent(`${l.exeName || 'The program'} exited after ${Math.round((l.exitedAt - l.start) / 1000)}s`
+      + (l.launcher ? ' (launcher game: waiting for the game)' : ''));
     tick();
   });
   child.on('error', (err) => {

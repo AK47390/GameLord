@@ -85,6 +85,26 @@ test('process rows from Windows are normalised', () => {
 
 /* ---------- end to end, with a fake process list and a fake clock ---------- */
 
+test('a game that is not marked as a launcher game ends when it exits', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gl-direct-'));
+  const exe = path.join(dir, 'game.bat');
+  fs.writeFileSync(exe, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  let fakeNow = Date.now();
+  const realNow = Date.now;
+  Date.now = () => fakeNow;
+  playtime.setProcessLister((cb) => cb(null, []));
+  let ended = null;
+  playtime.setNotifier((channel, payload) => { if (channel === 'playtime-updated') ended = payload; });
+  // No launcher flag: the program exits quickly and nothing else is running, so the session must end now.
+  assert.equal(playtime.launch({ id: 'direct', installPath: exe, launcher: false }).launched, true);
+  await new Promise((resolve) => {
+    const wait = setInterval(() => { if (ended) { clearInterval(wait); resolve(); } }, 20);
+  });
+  Date.now = realNow;
+  assert.equal(playtime.getActiveSession(), null);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('launcher, then game, then close: the session follows all three', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gl-launch-'));
   const exe = path.join(dir, 'launcher.bat');
@@ -105,7 +125,7 @@ test('launcher, then game, then close: the session follows all three', async () 
     if (channel === 'playtime-updated') ended = payload;
   });
 
-  const game = { id: 'wuwa', installPath: exe };
+  const game = { id: 'wuwa', installPath: exe, launcher: true };
   assert.equal(playtime.launch(game).launched, true);
 
   // The launcher exits almost at once. The session must still be open.
