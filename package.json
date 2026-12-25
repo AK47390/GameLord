@@ -31,6 +31,12 @@
     "win": {
       "target": [
         {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
           "target": "dir",
           "arch": [
             "x64"
@@ -41,16 +47,7 @@
       "icon": "assets/icon.png",
       "signAndEditExecutable": true
     },
-    "asar": true,
-    "nsis": {
-      "oneClick": false,
-      "perMachine": false,
-      "allowToChangeInstallationDirectory": true,
-      "shortcutName": "Game Lord",
-      "uninstallDisplayName": "Game Lord",
-      "deleteAppDataOnUninstall": false,
-      "artifactName": "GameLord-Setup-${version}.${ext}"
-    }
+    "asar": true
   },
   "devDependencies": {
     "electron": "^45.8.2",
