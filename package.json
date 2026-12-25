@@ -17,7 +17,8 @@
     "files": [
       "main.js",
       "preload.js",
-      "renderer/**/*"
+      "renderer/**/*",
+      "assets/icon.png"
     ],
     "directories": {
       "output": "dist",
@@ -25,7 +26,8 @@
     },
     "win": {
       "target": "dir",
-      "artifactName": "GameLord-${version}.${ext}"
+      "artifactName": "GameLord-${version}.${ext}",
+      "icon": "assets/icon.png"
     },
     "asar": true
   },
