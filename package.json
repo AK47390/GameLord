@@ -44,10 +44,21 @@
         }
       ],
       "artifactName": "GameLord-${version}-${arch}.${ext}",
-      "icon": "assets/icon.png",
+      "icon": "assets/icon.ico",
       "signAndEditExecutable": true
     },
-    "asar": true
+    "asar": true,
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "Game Lord",
+      "uninstallDisplayName": "Game Lord",
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "GameLord-Setup-${version}.${ext}"
+    }
   },
   "devDependencies": {
     "electron": "^45.8.2",
