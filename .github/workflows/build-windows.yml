@@ -16,8 +16,6 @@ jobs:
       # Signing only happens when the repository secrets below are set.
       # Without them the build is produced unsigned, and auto-discovery of certificates on the runner is off.
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-      CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
