@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Game Lord intro: five proposals</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #07090e; color: #dfe7f5; font-family: "Segoe UI", system-ui, sans-serif; }
+    header { padding: 40px 44px 8px; }
+    header h1 { margin: 0 0 10px; font-size: 26px; letter-spacing: .5px; color: #f1dca2; }
+    header p { margin: 0; max-width: 780px; color: #9aa8bf; line-height: 1.6; font-size: 14px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 22px; padding: 24px 44px 60px; }
+    .card { background: #0d121b; border: 1px solid #1e2a3d; border-radius: 18px; overflow: hidden; display: flex; flex-direction: column; }
+    .stage { position: relative; height: 340px; overflow: hidden; background: radial-gradient(ellipse at 50% 38%, #172339, #06080d 72%); }
+    .stage svg { position: absolute; top: 0; left: 0; width: 100%; height: calc(100% - 78px); }
+    .title { position: absolute; left: 0; right: 0; bottom: 56px; text-align: center; margin: 0; opacity: 0; letter-spacing: 7px; color: #f1dca2; font-weight: 700; font-size: 20px; }
+    .sub { position: absolute; left: 0; right: 0; bottom: 30px; text-align: center; margin: 0; opacity: 0; color: #8e9bb3; font-size: 12px; letter-spacing: 1px; }
+    .meta { padding: 16px 20px 18px; display: grid; gap: 8px; }
+    .meta-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .meta h2 { margin: 0; font-size: 17px; color: #f1dca2; }
+    .tag { font-size: 10px; color: #82b4ff; letter-spacing: 1.2px; text-transform: uppercase; }
+    .meta p { margin: 0; color: #9aa8bf; font-size: 13px; line-height: 1.55; }
+    .facts { color: #6f7f99; font-size: 11px; }
+    button { background: #17263e; color: #dce9ff; border: 1px solid #2c496e; border-radius: 9px; padding: 7px 12px; font: inherit; font-size: 12px; cursor: pointer; }
+    button:hover { border-color: #4d78b0; }
+    button:focus-visible { outline: 2px solid #8db8ff; outline-offset: 2px; }
+    .note { margin: 0 44px 44px; padding: 16px 20px; border: 1px solid #243047; border-radius: 14px; background: #0d121b; color: #9aa8bf; font-size: 13px; line-height: 1.6; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Intro: five proposals</h1>
+    <p>Each card is a live preview of one intro, looping. The intro lasts 8 seconds on launch. Every proposal builds the golden crown and then holds it, with the title appearing at 3.6 s and the subtitle at 4.2 s, as the current intro does. Pick one, or name a mix of two.</p>
+  </header>
+
+  <main class="grid">
+    <!-- 1 -->
+    <section class="card">
+      <div class="stage" data-proposal="forge">
+        <h3 class="title">GAME LORD</h3>
+        <p class="sub">Your library, your time</p>
+      </div>
+      <div class="meta">
+        <div class="meta-top"><h2>1 · Forge</h2><button type="button" data-replay>Replay</button></div>
+        <span class="tag">Cinematic · calm</span>
+        <p>Gold dust gathers from the edges of the screen into the outline of the crown. The outline draws itself, the metal fills in, and one light sweep crosses it.</p>
+        <span class="facts">About 5 seconds of motion, then held.</span>
+      </div>
+    </section>
+
+    <!-- 2 -->
+    <section class="card">
+      <div class="stage" data-proposal="sigil">
+        <h3 class="title">GAME LORD</h3>
+        <p class="sub">Your library, your time</p>
+      </div>
+      <div class="meta">
+        <div class="meta-top"><h2>2 · Sigil</h2><button type="button" data-replay>Replay</button></div>
+        <span class="tag">Energetic · playful</span>
+        <p>Seven gold pieces spin in from a ring around the centre and snap into place with a small overshoot. A ring of light pulses once, then the crown settles.</p>
+        <span class="facts">About 5 seconds of motion, then held.</span>
+      </div>
+    </section>
+
+    <!-- 3 -->
+    <section class="card">
+      <div class="stage" data-proposal="ink">
+        <h3 class="title">GAME LORD</h3>
+        <p class="sub">Your library, your time</p>
+      </div>
+      <div class="meta">
+        <div class="meta-top"><h2>3 · Gold ink</h2><button type="button" data-replay>Replay</button></div>
+        <span class="tag">Elegant · hand-drawn</span>
+        <p>A glowing pen line traces the outline of the crown. The ink then bleeds outward and settles into solid gold, and the three spike tips light up one after another.</p>
+        <span class="facts">About 5.4 seconds of motion, then held.</span>
+      </div>
+    </section>
+
+    <!-- 4 -->
+    <section class="card">
+      <div class="stage" data-proposal="rise">
+        <h3 class="title">GAME LORD</h3>
+        <p class="sub">Your library, your time</p>
+      </div>
+      <div class="meta">
+        <div class="meta-top"><h2>4 · Dawn rise</h2><button type="button" data-replay>Replay</button></div>
+        <span class="tag">Premium · slow</span>
+        <p>A column of light opens from the bottom. The crown rises out of the haze, coming into focus as it climbs, then settles with a sheen and a few sparkles on the tips.</p>
+        <span class="facts">About 5.5 seconds of motion, then held.</span>
+      </div>
+    </section>
+
+    <!-- 5 -->
+    <section class="card">
+      <div class="stage" data-proposal="shards">
+        <h3 class="title">GAME LORD</h3>
+        <p class="sub">Your library, your time</p>
+      </div>
+      <div class="meta">
+        <div class="meta-top"><h2>5 · Assemble</h2><button type="button" data-replay>Replay</button></div>
+        <span class="tag">Crisp · geometric</span>
+        <p>Seven gold facets fly in from around the screen, turning as they come, and lock together into the crown. A single flash, then a sheen across the metal.</p>
+        <span class="facts">About 5 seconds of motion, then held.</span>
+      </div>
+    </section>
+  </main>
+
+  <div class="note">
+    Every proposal runs in the browser with no images or sound. Once you choose one, I will put it in the app in place of the current crown animation, and remove the old crown keyframes. If you want a mix, for example the Forge build-up with the Assemble flash, say which parts.
+  </div>
+
+  <script>
+    'use strict';
+    const NS = 'http://www.w3.org/2000/svg';
+    const el = (tag, attrs = {}, parent) => {
+      const n = document.createElementNS(NS, tag);
+      for (const k in attrs) n.setAttribute(k, attrs[k]);
+      if (parent) parent.appendChild(n);
+      return n;
+    };
+    const A = (node, frames, opts) => node.animate(frames, Object.assign({ fill: 'both' }, opts));
+    const rnd = (a, b) => a + Math.random() * (b - a);
+
+    // Crown geometry in a 240 x 200 box. The fan triangles tile the same outline, so they make the crown in pieces.
+    const CROWN = [[30, 160], [30, 90], [70, 125], [120, 40], [170, 125], [210, 90], [210, 160]];
+    const CROWN_D = 'M' + CROWN.map((p) => p.join(',')).join(' L') + ' Z';
+    const C = [120, 140];
+    const SHARDS = [
+      [C, [30, 160], [30, 90]], [C, [30, 90], [70, 125]], [C, [70, 125], [120, 40]], [C, [120, 40], [170, 125]],
+      [C, [170, 125], [210, 90]], [C, [210, 90], [210, 160]], [C, [210, 160], [30, 160]]
+    ];
+    const TIPS = [[30, 90], [120, 40], [210, 90]];
+
+    function edgePoint() {
+      const i = Math.floor(Math.random() * CROWN.length);
+      const a = CROWN[i], b = CROWN[(i + 1) % CROWN.length];
+      const t = Math.random();
+      return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    }
+
+    function defs(svg) { return svg.querySelector('defs') || el('defs', {}, svg); }
+    function goldFill(svg, id) {
+      const g = el('linearGradient', { id, x1: 0, y1: 0, x2: 0, y2: 1 }, defs(svg));
+      [['0', '#ffeeb8'], ['.55', '#e7bb69'], ['1', '#9c6f26']].forEach(([o, c]) => el('stop', { offset: o, 'stop-color': c }, g));
+      return `url(#${id})`;
+    }
+    function sheenFill(svg, id) {
+      const g = el('linearGradient', { id, x1: 0, y1: 0, x2: 1, y2: 0 }, defs(svg));
+      el('stop', { offset: 0, 'stop-color': '#fff' , 'stop-opacity': 0 }, g);
+      el('stop', { offset: .5, 'stop-color': '#fff7d6', 'stop-opacity': .9 }, g);
+      el('stop', { offset: 1, 'stop-color': '#fff', 'stop-opacity': 0 }, g);
+      return `url(#${id})`;
+    }
+    function glowFill(svg, id) {
+      const g = el('radialGradient', { id }, defs(svg));
+      el('stop', { offset: 0, 'stop-color': '#e7bb69', 'stop-opacity': .32 }, g);
+      el('stop', { offset: 1, 'stop-color': '#e7bb69', 'stop-opacity': 0 }, g);
+      return `url(#${id})`;
+    }
+    function glowFilter(svg, id, sd) {
+      const f = el('filter', { id, x: '-30%', y: '-30%', width: '160%', height: '160%' }, defs(svg));
+      el('feGaussianBlur', { stdDeviation: sd, result: 'b' }, f);
+      const m = el('feMerge', {}, f);
+      el('feMergeNode', { in: 'b' }, m);
+      el('feMergeNode', { in: 'SourceGraphic' }, m);
+      return `url(#${id})`;
+    }
+    // A light sweep across the crown, clipped to its outline.
+    function sweep(svg, uid, delay) {
+      const clip = el('clipPath', { id: `cl${uid}` }, defs(svg));
+      el('path', { d: CROWN_D }, clip);
+      const g = el('g', { 'clip-path': `url(#cl${uid})` }, svg);
+      const bar = el('rect', { x: 0, y: 0, width: 56, height: 200, fill: sheenFill(svg, `sh${uid}`) }, g);
+      bar.style.transform = 'translateX(-90px) skewX(-18deg)';
+      A(bar, [{ transform: 'translateX(-90px) skewX(-18deg)' }, { transform: 'translateX(300px) skewX(-18deg)' }],
+        { delay, duration: 1000, easing: 'ease-in-out' });
+    }
+    function reveal({ title, sub }, at) {
+      A(title, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { delay: at, duration: 900, easing: 'ease-out' });
+      A(sub, [{ opacity: 0 }, { opacity: 1 }], { delay: at + 600, duration: 900, easing: 'ease-out' });
+    }
+
+    const builds = {
+      forge(svg, ctx) {
+        const { uid } = ctx;
+        const glow = el('circle', { cx: 120, cy: 100, r: 120, fill: glowFill(svg, `gl${uid}`), opacity: 0 }, svg);
+        A(glow, [{ opacity: 0 }, { opacity: 1 }], { duration: 1200 });
+        for (let i = 0; i < 42; i++) {
+          const [tx, ty] = edgePoint();
+          const sx = rnd(-130, 130), sy = rnd(-120, 50);
+          const dot = el('circle', { cx: tx, cy: ty, r: rnd(1.4, 2.8), fill: '#ffe9a8' }, svg);
+          A(dot, [
+            { transform: `translate(${sx}px, ${sy}px)`, opacity: 0 },
+            { transform: `translate(${sx * .25}px, ${sy * .25}px)`, opacity: 1, offset: .6 },
+            { transform: 'translate(0px, 0px)', opacity: 0 }
+          ], { delay: rnd(0, 1100), duration: rnd(1100, 1500), easing: 'cubic-bezier(.3,.6,.2,1)' });
+        }
+        const outline = el('path', { d: CROWN_D, fill: 'none', stroke: '#e7bb69', 'stroke-width': 3, 'stroke-linejoin': 'round' }, svg);
+        const L = outline.getTotalLength();
+        outline.setAttribute('stroke-dasharray', L);
+        outline.setAttribute('stroke-dashoffset', L);
+        A(outline, [{ strokeDashoffset: L }, { strokeDashoffset: 0 }], { delay: 1200, duration: 1400, easing: 'ease-in-out' });
+        const body = el('path', { d: CROWN_D, fill: goldFill(svg, `fg${uid}`), opacity: 0 }, svg);
+        A(body, [{ opacity: 0 }, { opacity: 1 }], { delay: 2500, duration: 900 });
+        sweep(svg, uid, 3300);
+        reveal(ctx, 3600);
+        return 5000;
+      },
+
+      sigil(svg, ctx) {
+        const { uid } = ctx;
+        const ring = el('circle', { cx: 120, cy: 100, r: 104, fill: 'none', stroke: '#e7bb69', 'stroke-width': 1, 'stroke-dasharray': '2 9', opacity: .7 }, svg);
+        ring.style.transformOrigin = '120px 100px';
+        A(ring, [{ transform: 'rotate(0deg) scale(.6)', opacity: 0 }, { transform: 'rotate(260deg) scale(1)', opacity: .8, offset: .55 }, { transform: 'rotate(420deg) scale(1.05)', opacity: 0 }],
+          { duration: 2900, easing: 'ease-in-out' });
+        const fill = goldFill(svg, `fg${uid}`);
+        SHARDS.forEach((tri, i) => {
+          const d = 'M' + tri.map((p) => p.join(',')).join(' L') + ' Z';
+          const piece = el('path', { d, fill, stroke: '#0b0f16', 'stroke-width': 1.2, 'stroke-linejoin': 'round' }, svg);
+          piece.style.transformOrigin = '120px 110px';
+          const a = (i / SHARDS.length) * Math.PI * 2 + rnd(-.2, .2);
+          const r = 170;
+          const sx = Math.cos(a) * r, sy = Math.sin(a) * r;
+          A(piece, [
+            { transform: `translate(${sx}px, ${sy}px) rotate(${rnd(-200, 200)}deg) scale(.3)`, opacity: 0 },
+            { transform: 'translate(0px, 0px) rotate(0deg) scale(1)', opacity: 1 }
+          ], { delay: 300 + i * 90, duration: 1400, easing: 'cubic-bezier(.34,1.56,.64,1)' });
+        });
+        const pulse = el('circle', { cx: 120, cy: 100, r: 50, fill: 'none', stroke: '#ffe9a8', 'stroke-width': 2 }, svg);
+        A(pulse, [{ transform: 'scale(.4)', opacity: 0 }, { transform: 'scale(2.4)', opacity: .8, offset: .4 }, { transform: 'scale(3.2)', opacity: 0 }],
+          { delay: 2400, duration: 1000, easing: 'ease-out' });
+        sweep(svg, uid, 3500);
+        reveal(ctx, 3600);
+        return 5000;
+      },
+
+      ink(svg, ctx) {
+        const { uid } = ctx;
+        const inkGlow = glowFilter(svg, `ig${uid}`, 2.5);
+        const bleedF = glowFilter(svg, `ib${uid}`, 9);
+        const bleed = el('path', { d: CROWN_D, fill: '#e7bb69', filter: bleedF, opacity: 0 }, svg);
+        A(bleed, [{ opacity: 0 }, { opacity: .85, offset: .55 }, { opacity: 0 }], { delay: 1800, duration: 2600, easing: 'ease-out' });
+        const line = el('path', { d: CROWN_D, fill: 'none', stroke: '#ffeeb8', 'stroke-width': 3.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', filter: inkGlow }, svg);
+        const L = line.getTotalLength();
+        line.setAttribute('stroke-dasharray', L);
+        line.setAttribute('stroke-dashoffset', L);
+        A(line, [{ strokeDashoffset: L }, { strokeDashoffset: 0 }], { duration: 2200, easing: 'cubic-bezier(.45,.05,.35,1)' });
+        const body = el('path', { d: CROWN_D, fill: goldFill(svg, `fg${uid}`), opacity: 0 }, svg);
+        A(body, [{ opacity: 0 }, { opacity: 1 }], { delay: 2600, duration: 900 });
+        TIPS.forEach(([x, y], i) => {
+          const jewel = el('circle', { cx: x, cy: y, r: 4.5, fill: '#fff3c9', filter: inkGlow }, svg);
+          jewel.style.transformOrigin = `${x}px ${y}px`;
+          A(jewel, [{ transform: 'scale(0)', opacity: 0 }, { transform: 'scale(1.5)', opacity: 1, offset: .6 }, { transform: 'scale(1)', opacity: .9 }],
+            { delay: 2200 + i * 150, duration: 600, easing: 'ease-out' });
+        });
+        reveal(ctx, 3600);
+        return 5400;
+      },
+
+      rise(svg, ctx) {
+        const { uid } = ctx;
+        const beamFill = el('linearGradient', { id: `bm${uid}`, x1: 0, y1: 0, x2: 0, y2: 1 }, defs(svg));
+        el('stop', { offset: 0, 'stop-color': '#e7bb69', 'stop-opacity': 0 }, beamFill);
+        el('stop', { offset: .45, 'stop-color': '#ffe2a0', 'stop-opacity': .38 }, beamFill);
+        el('stop', { offset: 1, 'stop-color': '#e7bb69', 'stop-opacity': 0 }, beamFill);
+        const beam = el('rect', { x: 96, y: 0, width: 48, height: 200, fill: `url(#bm${uid})` }, svg);
+        beam.style.transformBox = 'fill-box';
+        beam.style.transformOrigin = '50% 100%';
+        A(beam, [{ transform: 'scaleY(0)', opacity: 0 }, { transform: 'scaleY(1)', opacity: 1 }], { duration: 1400, easing: 'cubic-bezier(.2,.7,.2,1)' });
+
+        const crown = el('g', {}, svg);
+        crown.style.transformBox = 'fill-box';
+        crown.style.transformOrigin = '50% 100%';
+        el('path', { d: CROWN_D, fill: goldFill(svg, `fg${uid}`) }, crown);
+        el('path', { d: CROWN_D, fill: 'none', stroke: '#fff0c4', 'stroke-width': 1, opacity: .55 }, crown);
+        A(crown, [
+          { transform: 'translateY(70px) scale(.85)', opacity: 0, filter: 'blur(12px)' },
+          { transform: 'translateY(-4px) scale(1.03)', opacity: 1, filter: 'blur(0px)', offset: .8 },
+          { transform: 'translateY(0px) scale(1)', opacity: 1, filter: 'blur(0px)' }
+        ], { delay: 500, duration: 2000, easing: 'cubic-bezier(.2,.8,.2,1)' });
+        sweep(svg, uid, 2800);
+        TIPS.forEach(([x, y], i) => {
+          const spark = el('circle', { cx: x, cy: y - 14, r: 2.2, fill: '#fff6d8' }, svg);
+          A(spark, [{ opacity: 0, transform: 'scale(.2)' }, { opacity: 1, transform: 'scale(1.4)', offset: .5 }, { opacity: 0, transform: 'scale(.6)' }],
+            { delay: 2600 + i * 220, duration: 900, easing: 'ease-out' });
+        });
+        reveal(ctx, 3600);
+        return 5400;
+      },
+
+      shards(svg, ctx) {
+        const { uid } = ctx;
+        const fill = goldFill(svg, `fg${uid}`);
+        SHARDS.forEach((tri, i) => {
+          const d = 'M' + tri.map((p) => p.join(',')).join(' L') + ' Z';
+          const piece = el('path', { d, fill, stroke: '#0b0f16', 'stroke-width': 1.2, 'stroke-linejoin': 'round' }, svg);
+          piece.style.transformOrigin = '120px 110px';
+          const a = rnd(0, Math.PI * 2);
+          const dist = rnd(200, 260);
+          A(piece, [
+            { transform: `translate(${Math.cos(a) * dist}px, ${Math.sin(a) * dist}px) rotate(${rnd(-240, 240)}deg)`, opacity: 0 },
+            { transform: 'translate(0px, 0px) rotate(0deg)', opacity: 1 }
+          ], { delay: 200 + i * 110, duration: 1300, easing: 'cubic-bezier(.16,1,.3,1)' });
+        });
+        const flash = el('circle', { cx: 120, cy: 100, r: 4, fill: '#fff8e0' }, svg);
+        flash.style.transformOrigin = '120px 100px';
+        A(flash, [{ transform: 'scale(1)', opacity: 0 }, { transform: 'scale(14)', opacity: .9, offset: .3 }, { transform: 'scale(22)', opacity: 0 }],
+          { delay: 2500, duration: 700, easing: 'ease-out' });
+        sweep(svg, uid, 3300);
+        reveal(ctx, 3600);
+        return 5000;
+      }
+    };
+
+    // Each card has its own SVG. Replay clears it and starts the build again.
+    document.querySelectorAll('[data-proposal]').forEach((stage, uid) => {
+      const name = stage.dataset.proposal;
+      const card = stage.closest('.card');
+      const ctx = { uid, title: stage.querySelector('.title'), sub: stage.querySelector('.sub') };
+      const svg = el('svg', { viewBox: '0 0 240 200', 'aria-hidden': 'true' });
+      stage.prepend(svg);
+      let timer = 0;
+      const play = () => {
+        clearTimeout(timer);
+        stage.getAnimations({ subtree: true }).forEach((a) => a.cancel());
+        svg.innerHTML = '';
+        const total = builds[name](svg, ctx);
+        timer = setTimeout(play, total + 1600);
+      };
+      card.querySelector('[data-replay]').addEventListener('click', play);
+      play();
+    });
+  </script>
+</body>
+</html>
