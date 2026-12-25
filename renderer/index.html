@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: file:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Game Lord</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+    <symbol id="i-crown" viewBox="0 0 24 24"><path d="M3 6l5 4 4-6 4 6 5-4-2 13H5L3 6Z"/><path d="M6 22h12"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10l9-7 9 7v10H3V10Z"/><path d="M9 20v-7h6v7"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 3v17h17M8 15v-4M13 15V7M18 15V4"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M16 16l5 5"/></symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-arrow-up-right" viewBox="0 0 24 24"><path d="M7 17L17 7M7 7h10v10"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l4 4L19 6"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8V4Z"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="M13.5 6.5l4 4"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3V6Z"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 9"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
+  </svg>
+
+  <div class="app-shell">
+    <header class="topbar" id="topbar">
+      <a href="#home" class="brand" id="brandHome" aria-label="Game Lord home">
+        <span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#i-crown"></use></svg></span>
+        <span class="brand-name">GAME <b>LORD</b></span>
+      </a>
+      <div class="topbar-center"><span class="blue-dot"></span>PLAY · COLLECT · REDISCOVER</div>
+      <div class="topbar-right">
+        <button type="button" class="live-session" id="liveSession" data-go="playtime" hidden aria-label="View automatic playtime tracking">
+          <span class="session-pulse"></span>
+          <span id="liveSessionName"></span>
+          <strong id="liveSessionTime">00:00:00</strong>
+        </button>
+        <span class="avatar" aria-label="Game Lord profile">GL</span>
+        <button type="button" class="menu-toggle" id="menuToggle" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false">
+          <svg class="icon" aria-hidden="true"><use href="#i-menu"></use></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="nav-scrim" id="navScrim" aria-hidden="true"></div>
+
+    <aside class="sidebar" id="sidebar" aria-label="Archive navigation">
+      <nav>
+        <div class="nav-section">
+          <div class="sidebar-label">EXPLORE</div>
+          <button type="button" class="nav-item active" data-route="home" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-home"></use></svg> Home</button>
+          <button type="button" class="nav-item" data-route="games"><svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg> All games <span class="nav-count" id="allCount">0</span></button>
+          <button type="button" class="nav-item" data-route="favorites"><svg class="icon" aria-hidden="true"><use href="#i-heart"></use></svg> Favorites <span class="nav-count" id="favoriteCount">0</span></button>
+          <button type="button" class="nav-item" data-route="playtime"><svg class="icon" aria-hidden="true"><use href="#i-chart"></use></svg> Playtime</button>
+        </div>
+        <div class="nav-section">
+          <div class="sidebar-label">GENRES</div>
+          <button type="button" class="nav-item" data-collection="RPG"><span class="category-dot gold-dot"></span> RPGs</button>
+          <button type="button" class="nav-item" data-collection="Action"><span class="category-dot red-dot"></span> Action</button>
+          <button type="button" class="nav-item" data-collection="Adventure"><span class="category-dot blue-dot-solid"></span> Adventure</button>
+          <button type="button" class="nav-item" data-collection="Strategy"><span class="category-dot gold-dot"></span> Strategy</button>
+          <button type="button" class="nav-item" data-collection="Racing"><span class="category-dot red-dot"></span> Racing</button>
+        </div>
+      </nav>
+
+      <div class="sidebar-bottom">
+        <div class="tracker-card">
+          <div class="tracker-label">AUTOMATIC TRACKING</div>
+          <strong id="sidebarStatus">Waiting for a game</strong>
+          <p id="sidebarHint">Tracking begins automatically when a game is launched.</p>
+          <div class="sidebar-timer" id="sidebarTimer" hidden>00:00:00</div>
+        </div>
+        <button type="button" class="text-button" id="openFolder" style="margin:12px 5px 0"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg> Open games folder</button>
+        <div class="sidebar-motto">
+          <svg class="icon" aria-hidden="true"><use href="#i-crown"></use></svg>
+          <div><strong>Play. Collect. Rediscover.</strong><span>Built-in & imported games</span></div>
+        </div>
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <header class="page-heading">
+        <div>
+          <div class="eyebrow" id="pageEyebrow">GAME ARCHIVE</div>
+          <h1 id="pageTitle">The Game Kingdom</h1>
+          <p id="pageSubtitle">A place for every world worth playing.</p>
+        </div>
+        <button type="button" class="primary-button" id="pageAction"></button>
+      </header>
+
+      <section id="homePage">
+        <div class="home-top" id="homeTop">
+          <section class="featured" aria-labelledby="featuredTitle">
+            <div class="hero-bg" id="heroBg"></div>
+            <div class="hero-content">
+              <div class="hero-label">LATEST IN THE ARCHIVE</div>
+              <h2 id="featuredTitle">Emberfall</h2>
+              <p id="featuredText"></p>
+              <div class="hero-actions">
+                <button type="button" class="primary-button hero-link" id="featuredOpen">Open game <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg></button>
+                <span class="hero-note" id="featuredNote"></span>
+              </div>
+            </div>
+          </section>
+
+          <section class="activity-preview" aria-labelledby="activityTitle">
+            <div class="activity-heading">
+              <div><div class="small-label">DAILY ACTIVITY</div><h2 id="activityTitle">Playtime overview</h2></div>
+              <span class="activity-icon"><svg class="icon" aria-hidden="true"><use href="#i-chart"></use></svg></span>
+            </div>
+            <strong class="activity-total" id="homeWeekTotal">0m</strong>
+            <span class="activity-caption">played in the last 7 days</span>
+            <div class="mini-chart" id="homeMiniChart"></div>
+            <button type="button" class="text-button" data-go="playtime">View playtime <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg></button>
+          </section>
+        </div>
+
+        <div class="home-filter-bar">
+          <div class="home-filter-title"><h2>Explore the kingdom</h2><p>Search recent and favorite games.</p></div>
+          <div class="filter-controls">
+            <div class="search-field">
+              <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+              <input id="homeSearch" type="search" placeholder="Search recent & favorites…" aria-label="Search recent and favorite games">
+            </div>
+            <select class="filter-select" id="homeGenre" aria-label="Filter home games by genre">
+              <option value="all">All genres</option><option>RPG</option><option>Action</option><option>Adventure</option><option>Strategy</option><option>Racing</option>
+            </select>
+            <select class="filter-select" id="homeSource" aria-label="Filter home games by source">
+              <option value="all">All sources</option><option value="built-in">Built-in</option><option value="imported">Imported</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="empty-state" id="homeEmpty" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+          <h3>No matching games</h3>
+          <p id="homeEmptyText">Try another search or change your filters.</p>
+          <button type="button" class="secondary-button" id="resetHomeFilters">Reset filters</button>
+        </div>
+
+        <section class="home-section" id="recentSection">
+          <div class="section-heading">
+            <div><h2>Recently added</h2><p>The latest additions to the archive.</p></div>
+            <button type="button" class="text-button" data-go="games">View all games <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg></button>
+          </div>
+          <div class="game-grid" id="recentGames"></div>
+        </section>
+
+        <section class="home-section" id="favoriteSection">
+          <div class="section-heading">
+            <div><h2>Favorites</h2><p>Worlds worth coming back to.</p></div>
+            <button type="button" class="text-button" data-go="favorites">View favorites <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg></button>
+          </div>
+          <div class="game-grid" id="favoriteGames"></div>
+        </section>
+      </section>
+
+      <section id="libraryPage" hidden>
+        <div class="library-toolbar">
+          <div class="search-field">
+            <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+            <input id="librarySearch" type="search" placeholder="Search games…" aria-label="Search the game library">
+          </div>
+          <select class="filter-select" id="libraryGenre" aria-label="Filter library by genre">
+            <option value="all">All genres</option><option>RPG</option><option>Action</option><option>Adventure</option><option>Strategy</option><option>Racing</option>
+          </select>
+          <select class="filter-select" id="librarySource" aria-label="Filter library by source">
+            <option value="all">All sources</option><option value="built-in">Built-in</option><option value="imported">Imported</option>
+          </select>
+          <select class="filter-select" id="librarySort" aria-label="Sort library">
+            <option value="recent">Recently added</option><option value="title">Title: A–Z</option>
+          </select>
+          <div class="layout-switch" aria-label="Library layout">
+            <button type="button" class="layout-button active" data-layout="grid" aria-label="Grid view" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg></button>
+            <button type="button" class="layout-button" data-layout="list" aria-label="List view" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-list"></use></svg></button>
+          </div>
+        </div>
+        <div class="library-meta">
+          <span id="libraryResultCount">0 games</span>
+          <div class="source-legend">
+            <span><i class="legend-dot blue"></i>Built-in</span>
+            <span><i class="legend-dot gold"></i>Imported</span>
+          </div>
+        </div>
+        <div class="game-grid" id="libraryGames"></div>
+        <div class="empty-state" id="libraryEmpty" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+          <h3 id="libraryEmptyTitle">No matching games</h3>
+          <p id="libraryEmptyText">Try another search or change your genre and source filters.</p>
+          <button type="button" class="secondary-button" id="resetLibraryFilters">Reset filters</button>
+        </div>
+      </section>
+
+      <section id="playtimePage" hidden>
+        <div class="stats-grid">
+          <div class="stat-card">
+            <div><span class="stat-label">ALL-TIME PLAYTIME</span><strong class="stat-value" id="statAllTime">0m</strong></div>
+            <span class="stat-icon gold"><svg class="icon" aria-hidden="true"><use href="#i-clock"></use></svg></span>
+          </div>
+          <div class="stat-card">
+            <div><span class="stat-label">LAST 7 DAYS</span><strong class="stat-value" id="statWeek">0m</strong></div>
+            <span class="stat-icon blue"><svg class="icon" aria-hidden="true"><use href="#i-chart"></use></svg></span>
+          </div>
+          <div class="stat-card">
+            <div><span class="stat-label">TODAY</span><strong class="stat-value" id="statToday">0m</strong></div>
+            <span class="stat-icon red"><svg class="icon" aria-hidden="true"><use href="#i-clock"></use></svg></span>
+          </div>
+        </div>
+        <div class="analytics-grid">
+          <section class="chart-card">
+            <div class="chart-heading">
+              <div><h2>Daily playtime</h2><p id="chartSubtitle">Every session, day by day.</p></div>
+              <div class="segmented" aria-label="Chart period">
+                <button type="button" class="active" data-chart-days="7">7 days</button>
+                <button type="button" data-chart-days="30">30 days</button>
+              </div>
+            </div>
+            <div id="collectionChart"></div>
+          </section>
+          <section class="counter-card" id="counterCard" aria-label="Automatic playtime counter"></section>
+        </div>
+        <section class="breakdown-card">
+          <div class="section-heading">
+            <div><h2>Playtime by game</h2><p>All-time totals, including your current session.</p></div>
+            <span class="small-label">THE COLLECTION</span>
+          </div>
+          <div id="gameBreakdown"></div>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="gameDialog" aria-labelledby="detailTitle"><div id="gameDetail"></div></dialog>
+
+  <dialog id="editDialog" aria-labelledby="editTitle">
+    <form class="dialog-content" id="editForm">
+      <div class="add-heading">
+        <div><span class="eyebrow" id="editEyebrow">Expand the archive</span><h2 id="editTitle">Add a game</h2><p>Name it, choose its look, and point Game Lord at the executable.</p></div>
+        <button type="button" class="inline-close" data-close="editDialog" aria-label="Close dialog"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
+      </div>
+
+      <div class="field"><label for="editName">Game name</label>
+        <input id="editName" name="title" required maxlength="80" autocomplete="off" placeholder="e.g. Moonlight Odyssey">
+      </div>
+      <div class="field-row">
+        <div class="field"><label for="editGenre">Genre</label>
+          <select id="editGenre" name="genre"><option>RPG</option><option>Action</option><option>Adventure</option><option>Strategy</option><option>Racing</option></select>
+        </div>
+        <div class="field"><label for="editTheme">Artwork palette</label>
+          <select id="editTheme" name="theme"><option value="neon">Electric blue</option><option value="ember">Crimson red</option><option value="gold">Royal gold</option><option value="ocean">Ocean</option><option value="shadow">Shadow</option><option value="space">Space</option></select>
+        </div>
+      </div>
+
+      <div class="field"><label for="editPath">Game executable <span>(.exe, used by Play)</span></label>
+        <div class="path-row">
+          <input id="editPath" name="installPath" maxlength="260" autocomplete="off" placeholder="D:\Games\YourGame.exe">
+          <button type="button" class="secondary-button" id="pickExe">Browse…</button>
+        </div>
+      </div>
+
+      <div class="image-field">
+        <div class="image-preview" id="pfpPreview"><svg class="icon" aria-hidden="true"><use href="#i-image"></use></svg></div>
+        <div class="field"><label>Profile picture <span>(shown on the game's cover)</span></label>
+          <div class="path-row">
+            <button type="button" class="secondary-button" id="pickPfp">Choose image…</button>
+            <button type="button" class="text-button" id="clearPfp">Remove</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="image-field">
+        <div class="image-preview wide" id="bgPreview"><svg class="icon" aria-hidden="true"><use href="#i-image"></use></svg></div>
+        <div class="field"><label>Background image <span>(replaces the generated artwork)</span></label>
+          <div class="path-row">
+            <button type="button" class="secondary-button" id="pickBg">Choose image…</button>
+            <button type="button" class="text-button" id="clearBg">Remove</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="field"><label for="editDescription">Description <span>(optional)</span></label>
+        <textarea id="editDescription" name="description" maxlength="2000" placeholder="What is this world about?"></textarea>
+      </div>
+
+      <div class="form-actions">
+        <button type="button" class="secondary-button" data-close="editDialog">Cancel</button>
+        <button type="submit" class="primary-button" id="editSubmit"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg> <span id="editSubmitText">Add game</span></button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite">
+    <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span id="toastText"></span>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

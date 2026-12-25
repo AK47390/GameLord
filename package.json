@@ -1,0 +1,36 @@
+{
+  "name": "gamelord",
+  "version": "1.0.0",
+  "productName": "Game Lord",
+  "description": "Game Lord — a desktop game library, launcher and playtime statistics tracker.",
+  "main": "main.js",
+  "author": "Game Lord",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --x64"
+  },
+  "build": {
+    "appId": "com.gamelord.app",
+    "productName": "Game Lord",
+    "copyright": "Copyright © 2026 Game Lord",
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**/*"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "win": {
+      "target": "dir",
+      "artifactName": "GameLord-${version}.${ext}"
+    },
+    "asar": true
+  },
+  "devDependencies": {
+    "electron": "^31.6.0",
+    "electron-builder": "^25.1.8"
+  }
+}
