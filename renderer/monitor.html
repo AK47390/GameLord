@@ -42,6 +42,15 @@
         <div class="mon-stat"><span class="mon-stat-label">Launched</span><strong id="monLaunched">-</strong></div>
       </section>
 
+      <section class="mon-card" aria-labelledby="monCpuTitle">
+        <header class="mon-card-head"><h2 id="monCpuTitle">CPU of this session</h2><span class="mon-count" id="monCpuNow">-</span></header>
+        <svg class="mon-spark" id="monSpark" viewBox="0 0 600 100" preserveAspectRatio="none" role="img" aria-label="CPU use of this session over the last ten minutes">
+          <line class="mon-spark-base" x1="0" y1="100" x2="600" y2="100"></line>
+          <polyline points=""></polyline>
+        </svg>
+        <p class="mon-foot">Percent of one core, summed over every program in the session. Above 100% means several cores are busy. Top of the graph: <span id="monCpuMax">100%</span>. Last ten minutes.</p>
+      </section>
+
       <div class="mon-columns">
         <section class="mon-card" aria-labelledby="monProcTitle">
           <header class="mon-card-head"><h2 id="monProcTitle">Game folder processes</h2><span class="mon-count" id="monProcCount">0</span></header>

@@ -299,3 +299,32 @@ test('a game that is not a launcher game does not use the folder watch', async (
   ]);
   assert.notEqual(phase, 'running');
 });
+
+/* ---------- CPU is kept for the session, not only shown live ---------- */
+
+test('CPU samples are kept per minute with their peak and average', () => {
+  const minutes = {};
+  const start = Date.UTC(2026, 11, 25, 20, 0, 0);
+  playtime.addMinuteSample(minutes, start + 5_000, 40, 1000);
+  playtime.addMinuteSample(minutes, start + 20_000, 380, 1200); // a spike in the same minute
+  playtime.addMinuteSample(minutes, start + 65_000, 90, 1100);  // the next minute
+  const list = playtime.minuteList(minutes);
+  assert.equal(list.length, 2);
+  assert.equal(list[0].t, start);
+  assert.equal(list[0].peakCpu, 380, 'the spike is kept as the peak');
+  assert.equal(list[0].avgCpu, 210, 'and the average is kept too');
+  assert.equal(list[0].peakMemMB, 1200);
+  assert.equal(list[1].t, start + 60_000);
+  assert.equal(list[1].peakCpu, 90);
+});
+
+test('the monitor snapshot carries the live CPU samples while a game is running', async () => {
+  const { phase, snap } = await runSessionWithFolder(true, (dir, now) => [
+    { pid: 401, name: 'Protected-Game.exe', path: path.join(dir, 'Game', 'Protected-Game.exe'), memMB: 800, cpuTicks: 5e7, created: now - 9_000_000 }
+  ]);
+  assert.equal(phase, 'running');
+  assert.ok(Array.isArray(snap.samples) && snap.samples.length >= 1, 'a sample is taken on each poll');
+  const last = snap.samples[snap.samples.length - 1];
+  assert.equal(typeof last.cpu, 'number');
+  assert.equal(last.memMB, 800);
+});

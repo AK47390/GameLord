@@ -30,9 +30,33 @@ function renderEmpty() {
   $('monPoll').textContent = '-';
   $('monLaunched').textContent = '-';
   $('monProcCount').textContent = '0';
+  renderCpu([]);
   $('monProcesses').innerHTML = '<li class="mon-empty">No session is being recorded.</li>';
   $('monEvents').innerHTML = '<li class="mon-empty">Nothing yet.</li>';
   $('monSavePoints').innerHTML = '<li class="waymark pending"><span class="waymark-stone" aria-hidden="true"></span><span>None yet</span></li>';
+}
+
+/** Draws the session's CPU over the last few minutes. Every value comes from the process list. */
+function renderCpu(samples) {
+  const poly = document.querySelector('#monSpark polyline');
+  if (!samples.length) {
+    $('monCpuNow').textContent = '-';
+    $('monCpuMax').textContent = '100%';
+    poly.setAttribute('points', '');
+    return;
+  }
+  const values = samples.map((s) => Math.max(0, Number(s.cpu) || 0));
+  const peak = Math.max(...values);
+  const top = Math.max(100, peak);
+  $('monCpuNow').textContent = `${values[values.length - 1].toFixed(1)}% now · peak ${peak.toFixed(1)}%`;
+  $('monCpuMax').textContent = `${Math.round(top)}%`;
+  const W = 600;
+  const H = 100;
+  const pts = values.map((v, i) => {
+    const x = values.length === 1 ? W : (i / (values.length - 1)) * W;
+    return `${x.toFixed(1)},${(H - (v / top) * H).toFixed(1)}`;
+  });
+  poly.setAttribute('points', pts.join(' '));
 }
 
 function renderProcesses(list) {
@@ -79,6 +103,7 @@ function render(s) {
   const state = s.launchedAlive ? 'running' : 'closed';
   $('monLaunched').textContent = s.launcher ? `${launched} · launcher, ${state}` : `${launched} · ${state}`;
   renderProcesses(s.processes || []);
+  renderCpu(s.samples || []);
   renderEvents(s.events || []);
   renderSaves(s.checkpoints || []);
   $('monFoot').textContent = `Reads the process list from Windows every ${s.pollEverySeconds} seconds. `
