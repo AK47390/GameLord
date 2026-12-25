@@ -1,0 +1,763 @@
+'use strict';
+
+/* Game Lord renderer — ported from the Archive concept. Data lives in the
+   "games" folder managed by the main process; this file only renders it. */
+
+const api = window.electronAPI;
+const $ = (id) => document.getElementById(id);
+const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+}[c]));
+const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
+const fileUrl = (p) => 'file:///' + String(p).replace(/\\/g, '/').replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
+
+const VALID_ROUTES = ['home', 'games', 'favorites', 'playtime'];
+const GENRES = ['RPG', 'Action', 'Adventure', 'Strategy', 'Racing'];
+
+let games = [];          // serialized from main process
+let activeSession = null; // { gameId, startedAt } while a game process is running
+let currentGameId = null;
+let toastTimer;
+let timerTicks = 0;
+let lastScrollTop = 0;
+let headerTicking = false;
+
+const state = {
+  route: routeFromHash(),
+  homeQuery: '', homeGenre: 'all', homeSource: 'all',
+  libraryQuery: '', libraryGenre: 'all', librarySource: 'all', librarySort: 'recent',
+  layout: 'grid', chartDays: 7, detailChartDays: 7
+};
+
+/* ---------- dates & formatting ---------- */
+function dateKey(date = new Date()) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+function dayOffset(offset) {
+  const d = new Date();
+  d.setHours(12, 0, 0, 0);
+  d.setDate(d.getDate() + offset);
+  return d;
+}
+function sourceLabel(source) { return source === 'built-in' ? 'Built-in' : 'Imported'; }
+function formatDuration(seconds) {
+  const total = Math.max(0, Math.floor(seconds));
+  if (total < 60) return total ? `${total}s` : '0m';
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  return hours ? `${hours}h${minutes ? ` ${minutes}m` : ''}` : `${minutes}m`;
+}
+function formatTimer(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((v) => String(v).padStart(2, '0')).join(':');
+}
+
+/* ---------- playtime model ---------- */
+function liveMs() {
+  return activeSession ? Math.max(0, Date.now() - activeSession.startedAt) : 0;
+}
+function totalSeconds(game) {
+  const live = activeSession && activeSession.gameId === game.id ? Math.floor(liveMs() / 1000) : 0;
+  return (game.totalSeconds || 0) + live;
+}
+function getSeries(days, gameId = null) {
+  const series = [];
+  const today = dateKey();
+  const pool = gameId ? games.filter((g) => g.id === gameId) : games;
+  for (let i = days - 1; i >= 0; i--) {
+    const date = dayOffset(-i);
+    const key = dateKey(date);
+    let seconds = pool.reduce((t, g) => t + (g.history[key] || 0), 0);
+    if (activeSession && (!gameId || activeSession.gameId === gameId) && key === today) {
+      seconds += Math.floor(liveMs() / 1000);
+    }
+    series.push({ date, key, seconds });
+  }
+  return series;
+}
+function lastPlayedLabel(game) {
+  const dates = Object.entries(game.history).filter(([, s]) => s > 0).map(([k]) => k).sort();
+  if (!dates.length) return 'Not played yet';
+  const d = new Date(`${dates[dates.length - 1]}T12:00:00`);
+  return `Last played ${d.toLocaleDateString('en', { month: 'short', day: 'numeric' })}`;
+}
+function matchesFilters(game, query, genre, source) {
+  const text = `${game.title} ${game.genre} ${sourceLabel(game.source)} ${game.description}`.toLowerCase();
+  return (!query.trim() || text.includes(query.trim().toLowerCase())) &&
+    (genre === 'all' || game.genre === genre) &&
+    (source === 'all' || game.source === source);
+}
+const isFavorite = (game) => Boolean(game.favorite);
+const favoriteGames = () => games.filter(isFavorite);
+
+/* ---------- artwork ---------- */
+function artwork(theme, id, cls = 'cover-art') {
+  const palettes = {
+    ember: ['#351d31', '#a34b4f'], neon: ['#081c37', '#163d6b'],
+    gold: ['#3a2c1b', '#a5793f'], ocean: ['#071f35', '#12628a'],
+    shadow: ['#151825', '#512b3a'], space: ['#101b36', '#264779']
+  };
+  const c = palettes[theme] || palettes.neon;
+  const opening = `<svg class="${cls}" viewBox="0 0 400 180" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs><linearGradient id="${id}-bg" x1="0%" y1="0%" x2="100%" y2="100%"><stop stop-color="${c[0]}"/><stop offset="1" stop-color="${c[1]}"/></linearGradient></defs>
+    <rect width="400" height="180" fill="url(#${id}-bg)"/>`;
+  const scenes = {
+    ember: `<circle cx="285" cy="63" r="43" fill="#e98062"/><circle cx="285" cy="63" r="54" fill="none" stroke="#ffb38a" opacity=".2"/>
+      <path d="M0 149L55 92l36 31 56-58 41 51 54-36 60 47 50-33 48 40v46H0Z" fill="#352330"/>
+      <path d="M0 180l77-49 43 22 68-53 56 42 62-38 94 54v22Z" fill="#12141e"/>
+      <path d="M238 150v-34h9V97l7-14 7 14v19h8v12h11V88l8-20 8 20v40h14v-21l8-16 8 16v43Z" fill="#0b1019"/>
+      <path d="M284 103v8m7 7v8m29 2v7" stroke="#e3a466" stroke-width="2"/>`,
+    neon: `<circle cx="290" cy="54" r="32" fill="#487eff" opacity=".65"/>
+      <path d="M0 120V61h23v59h16V37h28v83h23V69h30v51h15V49h28v62h112V74h23v46h19V39h32v81h23V63h28v57Z" fill="#0b1225"/>
+      <path d="M21 76h16M49 53h10M99 84h18M145 66h11M287 87h10M328 54h13M377 79h16" stroke="#4089e9" stroke-width="2" opacity=".6"/>
+      <path d="M175 111h50l115 69H80Z" fill="#071321" stroke="#2f8bd1"/>
+      <path d="M200 113l-15 67m17-67 35 67M0 119h400M0 143h400" stroke="#4bb5ff" opacity=".3"/>
+      <path d="M144 153l17-21h67l21 21v15H139Z" fill="#123655" stroke="#6ed9ff"/>
+      <path d="M165 136h55l14 15H151Z" fill="#6ea3db" opacity=".7"/>
+      <path d="M148 159h17m64 0h15" stroke="#ff697b" stroke-width="3"/>`,
+    gold: `<circle cx="292" cy="60" r="37" fill="#e8bd73" opacity=".9"/>
+      <path d="M0 138l62-54 52 35 54-50 52 52 60-38 62 47 58-28v78H0Z" fill="#725234"/>
+      <path d="M0 160l76-48 79 30 59-34 58 40 74-26 54 35v23H0Z" fill="#1b1c22"/>
+      <path d="M90 150l63-70 60 70Z" fill="#d2a364"/><path d="M153 80l17 70h43Z" fill="#8c633e"/>
+      <path d="M234 150v-32h10V96l8-18 8 18v22h10v31h3v-37h8V91l8-17 8 17v20h9v39Z" fill="#141920"/>`,
+    ocean: `<circle cx="280" cy="55" r="35" fill="#68c4ef" opacity=".6"/>
+      <path d="M0 29q80 30 160 0t160 0 160 0M0 77q65-24 130 0t130 0 130 0" fill="none" stroke="#4ba1d5" opacity=".3"/>
+      <g transform="translate(190 98)"><path d="M-34 0C-34-44 34-44 34 0Z" fill="#61cef6" opacity=".85"/>
+      <path d="M-25 3v25q0 10-7 15M-11 3v38q0 9 6 12M5 3v29q0 12-6 18M21 3v35q0 8 8 12" fill="none" stroke="#9ce5ff" stroke-width="2"/></g>
+      <path d="M0 150q50-20 100 0t100 0 100 0 100 0v30H0Z" fill="#08182a"/>`,
+    shadow: `<circle cx="201" cy="65" r="43" fill="#d85165"/>
+      <path d="M0 130V74h25v56h14V49h31v81h21V67h27v63h163V80h22v50h18V51h27v79h16V70h36v60Z" fill="#11131e"/>
+      <path d="M144 180c1-46 14-57 33-65l-7-27c1-43 59-43 62 0l-8 27c22 9 34 29 36 65Z" fill="#080b12"/>
+      <path d="M176 82q24-23 48 0l-6 25-18 10-18-11Z" fill="#252332"/><path d="M184 91h32" stroke="#e45d70" stroke-width="3"/>`,
+    space: `<circle cx="273" cy="66" r="47" fill="#8aadd6"/>
+      <ellipse cx="273" cy="70" rx="79" ry="16" transform="rotate(-18 273 70)" fill="none" stroke="#e4bf78" stroke-width="5"/>
+      <g fill="#d6e7ff"><circle cx="45" cy="30" r="1.5"/><circle cx="111" cy="46" r="1"/><circle cx="357" cy="24" r="1.5"/></g>
+      <path d="M0 166q120-48 220-11t180-13v38H0Z" fill="#0a1428"/>
+      <path d="M94 109l35-16 10-13 10 14 34 12-30 7-8 13-10-11Z" fill="#e9edf4"/>
+      <path d="M130 110l-39 9H77l50-16Z" fill="#4fa9f7" opacity=".8"/>`
+  };
+  return opening + (scenes[theme] || scenes.neon) + '</svg>';
+}
+
+/* Cover: the user's background image if set, otherwise the generated artwork. */
+function cover(game, id, cls = 'cover-art') {
+  if (game.backgroundDataUrl) {
+    return `<img class="${cls}" src="${esc(game.backgroundDataUrl)}" alt="">`;
+  }
+  return artwork(game.theme, id, cls);
+}
+function pfpMarkup(game) {
+  return game.pfpDataUrl ? `<img src="${esc(game.pfpDataUrl)}" alt="">` : '';
+}
+
+/* ---------- cards ---------- */
+function gameCard(game) {
+  const fav = isFavorite(game);
+  const id = esc(game.id);
+  const title = esc(game.title);
+  return `<article class="game-card">
+    <button type="button" class="cover-button" data-details="${id}" aria-label="Open ${title}">
+      <div class="game-cover">
+        ${cover(game, `cover-${game.id}`)}
+        <span class="source-badge ${game.source}">${sourceLabel(game.source)}</span>
+        <span class="cover-cta">${icon('arrow-up-right')} Open game</span>
+        ${game.pfpDataUrl ? `<span class="cover-pfp">${pfpMarkup(game)}</span>` : ''}
+      </div>
+    </button>
+    <button type="button" class="favorite-button ${fav ? 'is-favorite' : ''}" data-favorite="${id}"
+      aria-pressed="${fav}" aria-label="${fav ? 'Remove' : 'Add'} ${title} ${fav ? 'from' : 'to'} favorites">${icon('heart')}</button>
+    <div class="game-info">
+      <div class="game-title-row">
+        <h3><button type="button" class="game-title" data-details="${id}">${title}</button></h3>
+        <button type="button" class="card-details" data-details="${id}" aria-label="Open ${title}">${icon('arrow-up-right')}</button>
+      </div>
+      <p class="game-subtitle">${esc(game.genre)} · ${lastPlayedLabel(game)}</p>
+      <div class="game-meta">
+        <span class="game-time">${icon('clock')}<span data-game-total="${id}">${formatDuration(totalSeconds(game))}</span></span>
+        <span class="details-link">Open game</span>
+      </div>
+    </div>
+  </article>`;
+}
+
+/* ---------- home ---------- */
+function renderHome() {
+  const recentPool = [...games].sort((a, b) => b.added - a.added).slice(0, 3);
+  const eligible = new Set([...recentPool.map((g) => g.id), ...favoriteGames().map((g) => g.id)]);
+  const filtered = games.filter((g) => eligible.has(g.id) && matchesFilters(g, state.homeQuery, state.homeGenre, state.homeSource));
+  const recent = filtered.filter((g) => recentPool.some((r) => r.id === g.id)).sort((a, b) => b.added - a.added);
+  const favorite = filtered.filter(isFavorite).sort((a, b) => b.added - a.added);
+  const filtering = state.homeQuery.trim() || state.homeGenre !== 'all' || state.homeSource !== 'all';
+
+  $('homeTop').hidden = Boolean(filtering);
+  $('recentGames').innerHTML = recent.map(gameCard).join('');
+  $('favoriteGames').innerHTML = favorite.map(gameCard).join('');
+  $('recentSection').hidden = recent.length === 0;
+  $('favoriteSection').hidden = favorite.length === 0;
+  $('homeEmpty').hidden = recent.length > 0 || favorite.length > 0;
+  $('homeEmptyText').textContent = filtering
+    ? 'Try another search or change your filters.'
+    : 'Favorite a game to see it here.';
+
+  renderFeatured();
+  $('homeWeekTotal').textContent = formatDuration(getSeries(7).reduce((s, d) => s + d.seconds, 0));
+  renderChart('homeMiniChart', { days: 7, compact: true });
+}
+
+function renderFeatured() {
+  const game = [...games].sort((a, b) => b.added - a.added)[0];
+  if (!game) return;
+  $('featuredTitle').textContent = game.title;
+  $('featuredText').textContent = game.description || 'A new world in the archive.';
+  $('featuredNote').textContent = `${sourceLabel(game.source)} · ${game.genre}`;
+  $('featuredOpen').dataset.details = game.id;
+  $('heroBg').innerHTML = cover(game, `hero-${game.id}`, 'cover-art');
+}
+
+/* ---------- library ---------- */
+function renderLibrary() {
+  let list = games.filter((g) => state.route !== 'favorites' || isFavorite(g));
+  list = list.filter((g) => matchesFilters(g, state.libraryQuery, state.libraryGenre, state.librarySource));
+  list.sort((a, b) => state.librarySort === 'title' ? a.title.localeCompare(b.title) : b.added - a.added);
+
+  $('libraryGames').classList.toggle('is-list', state.layout === 'list');
+  $('libraryGames').innerHTML = list.map(gameCard).join('');
+  $('libraryResultCount').textContent = `${list.length} ${list.length === 1 ? 'game' : 'games'}`;
+  $('libraryEmpty').hidden = list.length > 0;
+
+  const noFavorites = state.route === 'favorites' && favoriteGames().length === 0;
+  $('libraryEmptyTitle').textContent = noFavorites ? 'No favorites yet' : 'No matching games';
+  $('libraryEmptyText').textContent = noFavorites
+    ? 'Tap the heart on a game to add it to this collection.'
+    : 'Try another search or change your genre and source filters.';
+
+  document.querySelectorAll('[data-layout]').forEach((b) => {
+    const active = b.dataset.layout === state.layout;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-pressed', String(active));
+  });
+}
+
+/* ---------- charts ---------- */
+function renderChart(containerId, options = {}) {
+  const container = $(containerId);
+  if (!container) return;
+  const days = options.days || 7;
+  const series = getSeries(days, options.gameId || null);
+  const maximum = Math.max(1800, ...series.map((d) => d.seconds));
+  const roundedMax = Math.ceil(maximum / 1800) * 1800;
+  const total = series.reduce((s, d) => s + d.seconds, 0);
+  const axis = (s) => s === 0 ? '0' : s < 3600 ? `${Math.round(s / 60)}m` : `${Number((s / 3600).toFixed(1))}h`;
+
+  const bars = series.map((day, index) => {
+    const height = day.seconds === 0 ? 0 : Math.max(2, day.seconds / roundedMax * 100);
+    const today = index === series.length - 1;
+    const label = days === 7
+      ? (today ? 'Today' : day.date.toLocaleDateString('en', { weekday: 'short' }))
+      : (today ? 'Today' : (index % 5 === 0 ? day.date.getDate() : ''));
+    const tip = `${day.date.toLocaleDateString('en', { weekday: 'short', month: 'short', day: 'numeric' })} · ${formatDuration(day.seconds)}`;
+    return {
+      bar: `<div class="bar-column"><div class="chart-bar ${today ? 'today' : ''} ${day.seconds === 0 ? 'zero' : ''}"
+        style="height:${height}%" tabindex="0" aria-label="${esc(tip)}"><span class="bar-tooltip">${esc(tip)}</span></div></div>`,
+      label: `<span>${label}</span>`
+    };
+  });
+
+  container.innerHTML = `<div class="chart-area" role="group" aria-label="${days}-day playtime chart. Total ${formatDuration(total)}.">
+    <div class="y-axis"><span>${axis(roundedMax)}</span><span>${axis(roundedMax / 2)}</span><span>0</span></div>
+    <div class="bar-chart">
+      <div class="chart-plot">
+        <div class="chart-lines"><i></i><i></i><i></i></div>
+        <div class="chart-bars">${bars.map((b) => b.bar).join('')}</div>
+      </div>
+      <div class="chart-labels">${bars.map((b) => b.label).join('')}</div>
+    </div>
+  </div>`;
+}
+
+/* ---------- playtime page ---------- */
+function renderCounterCard() {
+  if (!activeSession) {
+    $('counterCard').innerHTML = `
+      <div class="counter-heading"><h2>Session counter</h2><span class="counter-status">Automatic</span></div>
+      <div class="timer-display">00:00:00</div>
+      <div class="timer-game">Waiting for a game</div>
+      <p class="counter-note">Playtime begins automatically when a game is launched from Game Lord.</p>`;
+    return;
+  }
+  const game = games.find((g) => g.id === activeSession.gameId);
+  $('counterCard').innerHTML = `
+    <div class="counter-heading"><h2>Session counter</h2><span class="counter-status">Auto tracking</span></div>
+    <div class="timer-game">${esc(game ? game.title : '')}</div>
+    <div class="timer-display" id="sessionTimerLarge">${formatTimer(liveMs())}</div>
+    <p class="counter-note">The timer started automatically when the game was launched.</p>
+    <p class="counter-note">Time is saved automatically when the game closes.</p>`;
+}
+function updatePlaytimeStats() {
+  $('statAllTime').textContent = formatDuration(games.reduce((s, g) => s + totalSeconds(g), 0));
+  $('statWeek').textContent = formatDuration(getSeries(7).reduce((s, d) => s + d.seconds, 0));
+  $('statToday').textContent = formatDuration(getSeries(1)[0].seconds);
+}
+function renderBreakdown() {
+  const sorted = [...games].sort((a, b) => totalSeconds(b) - totalSeconds(a));
+  const maximum = Math.max(1, ...sorted.map(totalSeconds));
+  $('gameBreakdown').innerHTML = sorted.map((game) => `<div class="breakdown-row">
+    <div class="breakdown-game">
+      <div class="mini-art">${cover(game, `mini-${game.id}`)}</div>
+      <div><button type="button" data-details="${esc(game.id)}">${esc(game.title)}</button><p>${esc(game.genre)} · ${sourceLabel(game.source)}</p></div>
+    </div>
+    <div class="breakdown-track"><div class="breakdown-fill" style="width:${totalSeconds(game) / maximum * 100}%"></div></div>
+    <span class="breakdown-time" data-game-total="${esc(game.id)}">${formatDuration(totalSeconds(game))}</span>
+    <button type="button" class="card-details" data-details="${esc(game.id)}" aria-label="Open ${esc(game.title)}">${icon('arrow-up-right')}</button>
+  </div>`).join('');
+}
+function renderPlaytime() {
+  updatePlaytimeStats();
+  renderChart('collectionChart', { days: state.chartDays });
+  const total = getSeries(state.chartDays).reduce((s, d) => s + d.seconds, 0);
+  $('chartSubtitle').textContent = `Last ${state.chartDays} days · ${formatDuration(total)} total`;
+  document.querySelectorAll('[data-chart-days]').forEach((b) =>
+    b.classList.toggle('active', Number(b.dataset.chartDays) === state.chartDays));
+  renderCounterCard();
+  renderBreakdown();
+}
+
+/* ---------- routing ---------- */
+const pageInfo = {
+  home: { title: 'The Game Kingdom', subtitle: 'A place for every world worth playing.', eyebrow: 'GAME ARCHIVE' },
+  games: { title: 'All games', subtitle: 'Browse, search, and filter the complete collection.', eyebrow: 'THE ARCHIVE' },
+  favorites: { title: 'Favorites', subtitle: 'The worlds worth coming back to.', eyebrow: 'FAVORITE GAMES' },
+  playtime: { title: 'Playtime', subtitle: 'A clearer view of time spent in every world.', eyebrow: 'ACTIVITY' }
+};
+function routeFromHash() {
+  const r = location.hash.replace('#', '');
+  return VALID_ROUTES.includes(r) ? r : 'home';
+}
+function renderRoute() {
+  const info = pageInfo[state.route];
+  $('pageTitle').textContent = info.title;
+  $('pageSubtitle').textContent = info.subtitle;
+  $('pageEyebrow').textContent = info.eyebrow;
+  $('pageAction').innerHTML = state.route === 'playtime'
+    ? `${icon('grid')} Browse games` : `${icon('plus')} Add game`;
+
+  $('homePage').hidden = state.route !== 'home';
+  $('libraryPage').hidden = state.route !== 'games' && state.route !== 'favorites';
+  $('playtimePage').hidden = state.route !== 'playtime';
+  $('allCount').textContent = games.length;
+  $('favoriteCount').textContent = favoriteGames().length;
+
+  document.querySelectorAll('[data-route]').forEach((b) => {
+    const active = b.dataset.route === state.route;
+    b.classList.toggle('active', active);
+    if (active) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
+
+  if (state.route === 'home') renderHome();
+  else if (state.route === 'playtime') renderPlaytime();
+  else renderLibrary();
+  updateSessionUI();
+}
+function navigate(route) {
+  if (!VALID_ROUTES.includes(route)) return;
+  state.route = route;
+  if (location.hash !== `#${route}`) location.hash = route;
+  document.body.classList.remove('header-hidden');
+  lastScrollTop = 0;
+  window.scrollTo({ top: 0, behavior: 'auto' });
+  renderRoute();
+  setNavigation(false);
+}
+function setNavigation(open) {
+  $('sidebar').classList.toggle('open', open);
+  $('navScrim').classList.toggle('open', open);
+  $('menuToggle').setAttribute('aria-expanded', String(open));
+  $('menuToggle').setAttribute('aria-label', open ? 'Close navigation' : 'Open navigation');
+  if (open) document.body.classList.remove('header-hidden');
+}
+
+/* ---------- game detail ---------- */
+function renderGameDetail(id) {
+  const game = games.find((g) => g.id === id);
+  if (!game) return;
+  const hasExe = Boolean(game.installPath);
+  $('gameDetail').innerHTML = `
+    <div class="detail-cover">${cover(game, `detail-${game.id}`)}
+      <button type="button" class="dialog-close" data-close="gameDialog" aria-label="Close game">${icon('close')}</button>
+    </div>
+    <div class="detail-content">
+      <div class="detail-head">
+        <div class="detail-pfp">${game.pfpDataUrl ? `<img src="${esc(game.pfpDataUrl)}" alt="">` : ''}</div>
+        <div class="detail-head-text">
+          <div class="detail-tags"><span>${esc(game.genre)}</span><span>·</span><span class="${game.source}">${sourceLabel(game.source)} game</span></div>
+        </div>
+      </div>
+      <h2 id="detailTitle">${esc(game.title)}</h2>
+      <p class="detail-description">${esc(game.description)}</p>
+      <div class="detail-stats">
+        <div><small>TOTAL PLAYTIME</small><strong data-game-total="${esc(game.id)}">${formatDuration(totalSeconds(game))}</strong></div>
+        <div><small>SOURCE</small><strong>${sourceLabel(game.source)}</strong></div>
+        <div><small>LAST PLAYED</small><strong>${lastPlayedLabel(game).replace('Last played ', '')}</strong></div>
+      </div>
+      ${hasExe ? `<p class="detail-path">Executable: ${esc(game.installPath)}</p>` : '<p class="launch-note">No executable set yet. Choose one with Edit to enable Play.</p>'}
+      <section class="detail-session">
+        <div class="detail-session-heading"><span class="small-label">AUTOMATIC SESSION</span>
+          <span class="counter-status" id="detailStatus">${activeSession && activeSession.gameId === game.id ? 'Tracking' : 'Idle'}</span></div>
+        <div class="detail-session-main">
+          <div class="detail-timer" id="detailSessionTimer">${activeSession && activeSession.gameId === game.id ? formatTimer(liveMs()) : '00:00:00'}</div>
+          <p class="detail-session-note">Playtime is recorded automatically while the game runs and saved when it closes.</p>
+        </div>
+      </section>
+      <div class="detail-chart-heading"><h3>Daily playtime</h3>
+        <div class="segmented" aria-label="Game chart period">
+          <button type="button" class="${state.detailChartDays === 7 ? 'active' : ''}" data-detail-chart-days="7">7 days</button>
+          <button type="button" class="${state.detailChartDays === 30 ? 'active' : ''}" data-detail-chart-days="30">30 days</button>
+        </div>
+      </div>
+      <div id="detailChart"></div>
+      <div class="detail-actions">
+        <button type="button" class="secondary-button" data-edit="${esc(game.id)}">${icon('edit')} Edit</button>
+        <button type="button" class="secondary-button" data-favorite="${esc(game.id)}">${icon('heart')} ${isFavorite(game) ? 'Unfavorite' : 'Favorite'}</button>
+        ${game.source === 'imported' ? `<button type="button" class="secondary-button danger" data-remove="${esc(game.id)}">${icon('trash')} Remove</button>` : ''}
+        <button type="button" class="primary-button" data-launch="${esc(game.id)}" ${hasExe ? '' : 'disabled style="opacity:.5"'}>${icon('play')} Play</button>
+      </div>
+    </div>`;
+  renderChart('detailChart', { days: state.detailChartDays, gameId: id });
+}
+
+function openDetails(id) {
+  if (!games.some((g) => g.id === id)) return;
+  currentGameId = id;
+  renderGameDetail(id);
+  if (!$('gameDialog').open) $('gameDialog').showModal();
+}
+
+/* ---------- live session UI ---------- */
+function updateSessionUI() {
+  $('liveSession').hidden = !activeSession;
+  $('sidebarTimer').hidden = !activeSession;
+  if (activeSession) {
+    const game = games.find((g) => g.id === activeSession.gameId);
+    const time = formatTimer(liveMs());
+    $('liveSessionName').textContent = game ? game.title : '';
+    $('liveSessionTime').textContent = time;
+    $('sidebarTimer').textContent = time;
+    $('sidebarStatus').textContent = `Tracking ${game ? game.title : ''}`;
+    $('sidebarHint').textContent = 'The session started automatically.';
+  } else {
+    $('sidebarStatus').textContent = 'Waiting for a game';
+    $('sidebarHint').textContent = 'Tracking begins automatically when a game is launched.';
+  }
+  document.querySelectorAll('[data-game-total]').forEach((el) => {
+    const game = games.find((g) => g.id === el.dataset.gameTotal);
+    if (game) el.textContent = formatDuration(totalSeconds(game));
+  });
+  if ($('sessionTimerLarge')) $('sessionTimerLarge').textContent = formatTimer(liveMs());
+  if ($('detailSessionTimer') && currentGameId) {
+    const running = activeSession && activeSession.gameId === currentGameId;
+    $('detailSessionTimer').textContent = running ? formatTimer(liveMs()) : '00:00:00';
+    $('detailStatus').textContent = running ? 'Tracking' : 'Idle';
+  }
+  if (state.route === 'playtime') updatePlaytimeStats();
+}
+
+/* ---------- data refresh ---------- */
+async function reload() {
+  games = await api.getGames();
+  activeSession = await api.getActiveSession();
+  refreshViews();
+}
+function refreshViews() {
+  renderRoute();
+  if ($('gameDialog').open && currentGameId) renderGameDetail(currentGameId);
+}
+
+function showToast(message, isError = false) {
+  clearTimeout(toastTimer);
+  $('toastText').textContent = message;
+  $('toast').classList.toggle('error', isError);
+  $('toast').classList.add('visible');
+  toastTimer = setTimeout(() => $('toast').classList.remove('visible'), 3200);
+}
+
+async function toggleFavorite(id) {
+  const game = games.find((g) => g.id === id);
+  if (!game) return;
+  const next = !isFavorite(game);
+  await api.setFavorite(id, next);
+  game.favorite = next;
+  refreshViews();
+  showToast(`${game.title} ${next ? 'added to' : 'removed from'} favorites`);
+}
+
+async function launch(id) {
+  const game = games.find((g) => g.id === id);
+  if (!game) return;
+  if (activeSession) {
+    showToast('A game is already running. Close it first.', true);
+    return;
+  }
+  const result = await api.launchGame(id);
+  if (!result.launched) {
+    showToast(result.error || 'Could not launch this game.', true);
+    return;
+  }
+  activeSession = { gameId: id, startedAt: Date.now() };
+  if ($('gameDialog').open) $('gameDialog').close();
+  refreshViews();
+  showToast(`${game.title} launched. Playtime is being tracked.`);
+}
+
+/* ---------- add / edit dialog ---------- */
+const editState = { mode: 'add', id: null, pfp: undefined, bg: undefined, pfpPreview: null, bgPreview: null };
+
+function setImagePreview(el, dataUrl, previewPath) {
+  if (dataUrl) el.innerHTML = `<img src="${esc(dataUrl)}" alt="">`;
+  else if (previewPath) el.innerHTML = `<img src="${esc(fileUrl(previewPath))}" alt="">`;
+  else el.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#i-image"></use></svg>`;
+}
+
+function openEditor(mode, id = null) {
+  editState.mode = mode;
+  editState.id = id;
+  editState.pfp = undefined;
+  editState.bg = undefined;
+  editState.pfpPreview = null;
+  editState.bgPreview = null;
+
+  const game = mode === 'edit' ? games.find((g) => g.id === id) : null;
+  $('editForm').reset();
+  $('editEyebrow').textContent = mode === 'edit' ? 'Game settings' : 'Expand the archive';
+  $('editTitle').textContent = mode === 'edit' ? `Edit ${game ? game.title : 'game'}` : 'Add a game';
+  $('editSubmitText').textContent = mode === 'edit' ? 'Save changes' : 'Add game';
+  $('editName').value = game ? game.title : '';
+  $('editGenre').value = game ? game.genre : 'RPG';
+  $('editTheme').value = game ? game.theme : 'neon';
+  $('editPath').value = game ? game.installPath : '';
+  $('editDescription').value = game ? game.description : '';
+  setImagePreview($('pfpPreview'), game && game.pfpDataUrl);
+  setImagePreview($('bgPreview'), game && game.backgroundDataUrl);
+  $('editName').setCustomValidity('');
+  $('editDialog').showModal();
+  $('editName').focus();
+}
+
+async function pickImageInto(which) {
+  const p = await api.pickImage();
+  if (!p) return;
+  if (which === 'pfp') {
+    editState.pfp = p;
+    editState.pfpPreview = p;
+    setImagePreview($('pfpPreview'), null, p);
+  } else {
+    editState.bg = p;
+    editState.bgPreview = p;
+    setImagePreview($('bgPreview'), null, p);
+  }
+}
+
+function clearImage(which) {
+  if (which === 'pfp') {
+    editState.pfp = null;
+    setImagePreview($('pfpPreview'), null);
+  } else {
+    editState.bg = null;
+    setImagePreview($('bgPreview'), null);
+  }
+}
+
+async function submitEditor(event) {
+  event.preventDefault();
+  const title = $('editName').value.trim();
+  if (!title) {
+    $('editName').setCustomValidity('Please enter a game name.');
+    $('editName').reportValidity();
+    return;
+  }
+  const fields = {
+    title,
+    genre: $('editGenre').value,
+    theme: $('editTheme').value,
+    installPath: $('editPath').value.trim(),
+    description: $('editDescription').value.trim()
+  };
+  try {
+    if (editState.mode === 'add') {
+      const created = await api.addGame({
+        ...fields,
+        pfpSrc: editState.pfp || null,
+        backgroundSrc: editState.bg || null
+      });
+      $('editDialog').close();
+      games = await api.getGames();
+      navigate('games');
+      showToast(`${created.title} added to your games folder`);
+    } else {
+      if (editState.pfp !== undefined) fields.pfpSrc = editState.pfp;
+      if (editState.bg !== undefined) fields.backgroundSrc = editState.bg;
+      await api.updateGame(editState.id, fields);
+      $('editDialog').close();
+      games = await api.getGames();
+      refreshViews();
+      showToast(`${title} saved`);
+    }
+  } catch (err) {
+    showToast(String(err && err.message ? err.message : err), true);
+  }
+}
+
+async function removeGame(id) {
+  const game = games.find((g) => g.id === id);
+  if (!game) return;
+  if (!window.confirm(`Remove "${game.title}" from Game Lord? Its folder in the games directory will be deleted.`)) return;
+  await api.removeGame(id);
+  if ($('gameDialog').open) $('gameDialog').close();
+  games = await api.getGames();
+  refreshViews();
+  showToast(`${game.title} removed`);
+}
+
+/* ---------- events ---------- */
+function resetHomeFilters() {
+  state.homeQuery = ''; state.homeGenre = 'all'; state.homeSource = 'all';
+  $('homeSearch').value = ''; $('homeGenre').value = 'all'; $('homeSource').value = 'all';
+  if (state.route === 'home') renderHome();
+}
+function resetLibraryFilters() {
+  state.libraryQuery = ''; state.libraryGenre = 'all'; state.librarySource = 'all'; state.librarySort = 'recent';
+  $('librarySearch').value = ''; $('libraryGenre').value = 'all'; $('librarySource').value = 'all'; $('librarySort').value = 'recent';
+  if (state.route === 'games' || state.route === 'favorites') renderLibrary();
+}
+
+function updateHeaderOnScroll() {
+  const current = Math.max(0, window.scrollY);
+  const diff = current - lastScrollTop;
+  if (current <= 10) {
+    document.body.classList.remove('header-hidden');
+    lastScrollTop = current;
+  } else if (Math.abs(diff) >= 8) {
+    document.body.classList.toggle('header-hidden', diff > 0);
+    lastScrollTop = current;
+  }
+  headerTicking = false;
+}
+window.addEventListener('scroll', () => {
+  if (!headerTicking) { headerTicking = true; requestAnimationFrame(updateHeaderOnScroll); }
+}, { passive: true });
+$('topbar').addEventListener('focusin', () => document.body.classList.remove('header-hidden'));
+
+document.addEventListener('click', (event) => {
+  let el;
+  if ((el = event.target.closest('[data-go]'))) {
+    if ($('gameDialog').open) $('gameDialog').close();
+    navigate(el.dataset.go); return;
+  }
+  if ((el = event.target.closest('[data-launch]'))) { launch(el.dataset.launch); return; }
+  if ((el = event.target.closest('[data-edit]'))) {
+    if ($('gameDialog').open) $('gameDialog').close();
+    openEditor('edit', el.dataset.edit); return;
+  }
+  if ((el = event.target.closest('[data-remove]'))) { removeGame(el.dataset.remove); return; }
+  if ((el = event.target.closest('[data-details]'))) { openDetails(el.dataset.details); return; }
+  if ((el = event.target.closest('[data-favorite]'))) { toggleFavorite(el.dataset.favorite); return; }
+  if ((el = event.target.closest('[data-chart-days]'))) {
+    state.chartDays = Number(el.dataset.chartDays); renderPlaytime(); return;
+  }
+  if ((el = event.target.closest('[data-detail-chart-days]'))) {
+    state.detailChartDays = Number(el.dataset.detailChartDays);
+    document.querySelectorAll('[data-detail-chart-days]').forEach((b) =>
+      b.classList.toggle('active', Number(b.dataset.detailChartDays) === state.detailChartDays));
+    renderChart('detailChart', { days: state.detailChartDays, gameId: currentGameId });
+    return;
+  }
+  if ((el = event.target.closest('[data-close]'))) { $(el.dataset.close).close(); }
+});
+
+document.querySelectorAll('[data-route]').forEach((b) => b.addEventListener('click', () => navigate(b.dataset.route)));
+document.querySelectorAll('[data-collection]').forEach((b) => b.addEventListener('click', () => {
+  resetLibraryFilters();
+  state.libraryGenre = b.dataset.collection;
+  $('libraryGenre').value = state.libraryGenre;
+  navigate('games');
+}));
+document.querySelectorAll('[data-layout]').forEach((b) => b.addEventListener('click', () => {
+  state.layout = b.dataset.layout; renderLibrary();
+}));
+
+$('homeSearch').addEventListener('input', (e) => { state.homeQuery = e.target.value; renderHome(); });
+$('homeGenre').addEventListener('change', (e) => { state.homeGenre = e.target.value; renderHome(); });
+$('homeSource').addEventListener('change', (e) => { state.homeSource = e.target.value; renderHome(); });
+$('librarySearch').addEventListener('input', (e) => { state.libraryQuery = e.target.value; renderLibrary(); });
+$('libraryGenre').addEventListener('change', (e) => { state.libraryGenre = e.target.value; renderLibrary(); });
+$('librarySource').addEventListener('change', (e) => { state.librarySource = e.target.value; renderLibrary(); });
+$('librarySort').addEventListener('change', (e) => { state.librarySort = e.target.value; renderLibrary(); });
+$('resetHomeFilters').addEventListener('click', resetHomeFilters);
+$('resetLibraryFilters').addEventListener('click', resetLibraryFilters);
+
+$('pageAction').addEventListener('click', () => {
+  if (state.route === 'playtime') navigate('games');
+  else openEditor('add');
+});
+$('featuredOpen').addEventListener('click', (e) => openDetails(e.currentTarget.dataset.details));
+
+$('editForm').addEventListener('submit', submitEditor);
+$('editName').addEventListener('input', (e) => e.target.setCustomValidity(''));
+$('pickExe').addEventListener('click', async () => {
+  const p = await api.pickExecutable();
+  if (p) $('editPath').value = p;
+});
+$('pickPfp').addEventListener('click', () => pickImageInto('pfp'));
+$('pickBg').addEventListener('click', () => pickImageInto('bg'));
+$('clearPfp').addEventListener('click', () => clearImage('pfp'));
+$('clearBg').addEventListener('click', () => clearImage('bg'));
+
+$('openFolder').addEventListener('click', async () => {
+  const err = await api.openGamesFolder();
+  if (err) showToast(err, true);
+});
+
+$('menuToggle').addEventListener('click', () => setNavigation(!$('sidebar').classList.contains('open')));
+$('navScrim').addEventListener('click', () => setNavigation(false));
+$('brandHome').addEventListener('click', (e) => { e.preventDefault(); navigate('home'); });
+
+$('gameDialog').addEventListener('close', () => { currentGameId = null; });
+['gameDialog', 'editDialog'].forEach((id) => {
+  $(id).addEventListener('click', (e) => { if (e.target === $(id)) $(id).close(); });
+});
+
+document.addEventListener('keydown', (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' &&
+      !$('gameDialog').open && !$('editDialog').open) {
+    event.preventDefault();
+    if (state.route === 'home') $('homeSearch').focus();
+    else if (state.route === 'games' || state.route === 'favorites') $('librarySearch').focus();
+    else { navigate('games'); setTimeout(() => $('librarySearch').focus(), 50); }
+  }
+  if (event.key === 'Escape') setNavigation(false);
+});
+
+window.addEventListener('hashchange', () => { state.route = routeFromHash(); renderRoute(); });
+window.addEventListener('resize', () => { if (window.innerWidth > 900) setNavigation(false); });
+
+api.onPlaytimeUpdated(async () => {
+  // A tracked game has just closed: pull fresh totals from the games folder.
+  activeSession = null;
+  games = await api.getGames();
+  refreshViews();
+  showToast('Session saved to playtime');
+});
+
+// Live ticking: refresh timers every second while a session runs.
+setInterval(() => {
+  if (!activeSession) return;
+  updateSessionUI();
+  timerTicks++;
+  if (timerTicks % 10 === 0 && $('gameDialog').open && currentGameId) {
+    renderChart('detailChart', { days: state.detailChartDays, gameId: currentGameId });
+  }
+}, 1000);
+
+reload().then(() => {
+  if (!location.hash) history.replaceState(null, '', '#home');
+  renderRoute();
+});
