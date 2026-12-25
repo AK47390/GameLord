@@ -1243,3 +1243,31 @@ dialog::backdrop { background: #03060cd9; backdrop-filter: blur(6px); }
 .game-card .cover-pfp img { width: 100%; height: 100%; object-fit: cover; }
 
 .toast.error { border-color: #7a3b49; color: #ffc2c9; }
+
+/* Hide every scrollbar; scrolling with the mouse wheel and touchpad still works. */
+html, body, * { scrollbar-width: none; -ms-overflow-style: none; }
+*::-webkit-scrollbar { display: none; width: 0; height: 0; }
+
+/* First-launch Game folder setup */
+.setup-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: #05080dee;
+}
+.setup-card {
+  width: min(520px, 100%);
+  padding: 28px;
+  background: #111722;
+  border: 1px solid #354760;
+  border-radius: 16px;
+  box-shadow: 0 30px 100px #00000099;
+}
+.setup-card h2 { margin: 6px 0 14px; font-size: 26px; letter-spacing: -.6px; }
+.setup-text { margin-bottom: 12px; color: #a8b7cd; font-size: 12px; line-height: 1.7; }
+.setup-text strong { color: var(--gold); }
+.setup-error { margin-bottom: 12px; color: #ff9aa6; font-size: 11px; }
+.setup-card .form-actions { justify-content: flex-start; margin-top: 18px; }

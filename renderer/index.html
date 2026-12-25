@@ -78,7 +78,8 @@
           <p id="sidebarHint">Tracking begins automatically when a game is launched.</p>
           <div class="sidebar-timer" id="sidebarTimer" hidden>00:00:00</div>
         </div>
-        <button type="button" class="text-button" id="openFolder" style="margin:12px 5px 0"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg> Open games folder</button>
+        <button type="button" class="text-button" id="openFolder" style="margin:12px 5px 0"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg> Open Game folder</button>
+        <button type="button" class="text-button" id="changeFolder" style="margin:4px 5px 0"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg> Change Game folder</button>
         <div class="sidebar-motto">
           <svg class="icon" aria-hidden="true"><use href="#i-crown"></use></svg>
           <div><strong>Play. Collect. Rediscover.</strong><span>Built-in & imported games</span></div>
@@ -102,7 +103,7 @@
             <div class="hero-bg" id="heroBg"></div>
             <div class="hero-content">
               <div class="hero-label">LATEST IN THE ARCHIVE</div>
-              <h2 id="featuredTitle">Emberfall</h2>
+              <h2 id="featuredTitle">No games yet</h2>
               <p id="featuredText"></p>
               <div class="hero-actions">
                 <button type="button" class="primary-button hero-link" id="featuredOpen">Open game <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg></button>
@@ -236,6 +237,20 @@
         </section>
       </section>
     </main>
+  </div>
+
+  <div class="setup-overlay" id="setupOverlay" hidden>
+    <div class="setup-card" role="dialog" aria-labelledby="setupTitle" aria-modal="true">
+      <span class="eyebrow">Welcome to Game Lord</span>
+      <h2 id="setupTitle">Where should the Game folder go?</h2>
+      <p class="setup-text">Game Lord will create a folder named <strong>Game</strong> in the location you choose.
+        Every game you add is stored inside it, together with its name, pictures, and playtime.</p>
+      <p class="setup-text">If a Game folder already exists in that location, your library is restored from it.</p>
+      <p class="setup-error" id="setupError" hidden></p>
+      <div class="form-actions">
+        <button type="button" class="primary-button" id="setupChoose"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg> Choose location</button>
+      </div>
+    </div>
   </div>
 
   <dialog id="gameDialog" aria-labelledby="detailTitle"><div id="gameDetail"></div></dialog>

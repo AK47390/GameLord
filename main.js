@@ -2,90 +2,58 @@
 
 const path = require('path');
 const fs = require('fs');
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron');
 
 // ---------------------------------------------------------------------------
-// Paths
+// Where things live
 // ---------------------------------------------------------------------------
-// The app keeps a persistent "games" folder. By default it lives inside the
-// OS application-data directory (e.g. %APPDATA%/GameLord/games on Windows),
-// so it survives restarts and updates. The built-in games are seeded there
-// on first launch.
-const USER_DATA = app.getPath('userData');
-const GAMES_ROOT = path.join(USER_DATA, 'games');
+// The user picks a location on first launch and Game Lord creates a folder
+// named "Game" there. Every game lives in its own subfolder of it, together
+// with its name, pictures, and playtime history. Because that folder is
+// outside the app's install directory, uninstalling the app leaves it intact;
+// reinstalling and choosing the same location restores the whole library.
+//
+// A small pointer file (config.json) in the per-user app data directory
+// remembers which "Game" folder to use, so the app reopens it automatically.
+const GAME_FOLDER_NAME = 'Game';
+const CONFIG_FILE = () => path.join(app.getPath('userData'), 'config.json');
+
+let gamesRoot = null; // absolute path of the "Game" folder once configured
+let games = [];
+let mainWindow = null;
+let activeLaunch = null;
 
 const VALID_GENRES = ['RPG', 'Action', 'Adventure', 'Strategy', 'Racing'];
 const VALID_THEMES = ['ember', 'neon', 'gold', 'ocean', 'shadow', 'space'];
 
 // ---------------------------------------------------------------------------
-// Sample-history seeding (so the built-in games have life-like statistics)
+// Config pointer
 // ---------------------------------------------------------------------------
-function dateKey(date) {
-  const d = date || new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-function dayOffset(offset) {
-  const d = new Date();
-  d.setHours(12, 0, 0, 0);
-  d.setDate(d.getDate() + offset);
-  return d;
-}
-
-function makeSampleHistory(hours, seed) {
-  const history = {};
-  if (hours <= 0) return history;
-  const entries = [];
-  for (let day = 0; day < 30; day++) {
-    if ((day + seed) % 5 === 3 || (day + seed * 2) % 7 === 5) continue;
-    entries.push({ day, minutes: 20 + ((day * 17 + seed * 29) % 70) });
+function readConfig() {
+  try {
+    return JSON.parse(fs.readFileSync(CONFIG_FILE(), 'utf8')) || {};
+  } catch {
+    return {};
   }
-  const rawTotal = entries.reduce((sum, e) => sum + e.minutes * 60, 0);
-  const recentTarget = hours * 3600 * 0.68;
-  entries.forEach((e) => {
-    history[dateKey(dayOffset(-e.day))] = Math.max(60, Math.round(e.minutes * 60 * recentTarget / rawTotal));
-  });
-  return history;
+}
+
+function writeConfig(value) {
+  fs.mkdirSync(path.dirname(CONFIG_FILE()), { recursive: true });
+  fs.writeFileSync(CONFIG_FILE(), JSON.stringify(value, null, 2), 'utf8');
 }
 
 // ---------------------------------------------------------------------------
-// Built-in games (placed into the "games" folder on first run)
+// Dates
 // ---------------------------------------------------------------------------
-const BUILT_IN = [
-  { id: 'emberfall', title: 'Emberfall', genre: 'RPG', theme: 'ember', hours: 24.5,
-    description: 'A dark fantasy journey through a fallen kingdom. Gather your allies, master forgotten magic, and reclaim the crown from the ashes.' },
-  { id: 'neon-circuit', title: 'Neon Circuit', genre: 'Racing', theme: 'neon', hours: 12.8,
-    description: 'Own the midnight streets in a futuristic racing playground. Tune your machine and chase the skyline.' },
-  { id: 'crown-conquest', title: 'Crown & Conquest', genre: 'Strategy', theme: 'gold', hours: 6.2,
-    description: 'Build an empire from its first stone. Forge alliances, defend your borders, and guide your kingdom through an age of discovery.' },
-  { id: 'azure-depths', title: 'Azure Depths', genre: 'Adventure', theme: 'ocean', hours: 0,
-    description: 'Dive into a luminous ocean filled with forgotten ruins and extraordinary creatures.' },
-  { id: 'shadow-protocol', title: 'Shadow Protocol', genre: 'Action', theme: 'shadow', hours: 3.2,
-    description: 'Move unseen through a city of secrets. Plan your route, outsmart your enemies, and disappear before the next alarm.' },
-  { id: 'solar-frontier', title: 'Solar Frontier', genre: 'Adventure', theme: 'space', hours: 8.6,
-    description: 'Chart a course beyond the familiar. Explore distant planets and find your own place among the stars.' }
-].map((g, i) => ({
-  ...g,
-  source: 'built-in',
-  favorite: i === 0 || i === 2,
-  added: Date.now() - i * 86400000,
-  installPath: '',
-  pfp: null,
-  background: null,
-  history: makeSampleHistory(g.hours, i + 1),
-  archivedSeconds: 0
-})).map((g) => ({
-  ...g,
-  archivedSeconds: Math.max(0, Math.round(g.hours * 3600 - Object.values(g.history).reduce((a, b) => a + b, 0)))
-}));
+function dateKey(date = new Date()) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
 
 // ---------------------------------------------------------------------------
-// In-memory store + disk helpers
+// Per-game storage helpers
 // ---------------------------------------------------------------------------
-let games = [];
-
 function gameDir(id) {
-  return path.join(GAMES_ROOT, id);
+  return path.join(gamesRoot, id);
 }
 
 function metaPath(id) {
@@ -110,6 +78,7 @@ function fileToDataUrl(file) {
     const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg'
       : ext === 'gif' ? 'image/gif'
       : ext === 'webp' ? 'image/webp'
+      : ext === 'bmp' ? 'image/bmp'
       : 'image/png';
     return `data:${mime};base64,${buf.toString('base64')}`;
   } catch {
@@ -119,8 +88,7 @@ function fileToDataUrl(file) {
 
 function readImageField(game, field) {
   if (!game[field]) return null;
-  const file = path.join(gameDir(game.id), game[field]);
-  return fileToDataUrl(file);
+  return fileToDataUrl(path.join(gameDir(game.id), game[field]));
 }
 
 function totalSecondsOf(game) {
@@ -150,8 +118,7 @@ function serialize(game) {
 }
 
 function saveGame(game) {
-  const dir = gameDir(game.id);
-  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(gameDir(game.id), { recursive: true });
   const meta = {
     id: game.id,
     title: game.title,
@@ -167,7 +134,11 @@ function saveGame(game) {
     history: game.history,
     archivedSeconds: game.archivedSeconds
   };
-  fs.writeFileSync(metaPath(game.id), JSON.stringify(meta, null, 2), 'utf8');
+  // Write to a temp file first so an interrupted save cannot corrupt meta.json.
+  const target = metaPath(game.id);
+  const temp = `${target}.tmp`;
+  fs.writeFileSync(temp, JSON.stringify(meta, null, 2), 'utf8');
+  fs.renameSync(temp, target);
 }
 
 function copyImage(srcPath, dir, baseName) {
@@ -183,47 +154,46 @@ function removeOldImage(dir, oldName) {
   }
 }
 
-function loadGames() {
-  fs.mkdirSync(GAMES_ROOT, { recursive: true });
-  const ids = new Set();
+// ---------------------------------------------------------------------------
+// Loading the library from the "Game" folder
+// ---------------------------------------------------------------------------
+function loadGamesFromDisk() {
+  games = [];
+  if (!gamesRoot || !fs.existsSync(gamesRoot)) return;
 
-  // Seed built-in games that do not yet exist on disk.
-  for (const built of BUILT_IN) {
-    const dir = gameDir(built.id);
-    if (!fs.existsSync(metaPath(built.id))) {
-      saveGame(built);
-    }
-    ids.add(built.id);
-  }
-
-  // Load everything present in the games folder.
-  const entries = fs.readdirSync(GAMES_ROOT, { withFileTypes: true });
-  for (const entry of entries) {
+  for (const entry of fs.readdirSync(gamesRoot, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
-    const mp = metaPath(entry.name);
+    const mp = path.join(gamesRoot, entry.name, 'meta.json');
     if (!fs.existsSync(mp)) continue;
     let meta;
     try { meta = JSON.parse(fs.readFileSync(mp, 'utf8')); } catch { continue; }
     if (!meta || typeof meta.id !== 'string' || typeof meta.title !== 'string') continue;
-    meta.genre = VALID_GENRES.includes(meta.genre) ? meta.genre : 'Adventure';
-    meta.theme = VALID_THEMES.includes(meta.theme) ? meta.theme : 'neon';
-    meta.history = sanitizeHistory(meta.history);
-    meta.archivedSeconds = Math.max(0, Number(meta.archivedSeconds) || 0);
-    meta.source = meta.source === 'built-in' ? 'built-in' : 'imported';
-    meta.favorite = Boolean(meta.favorite);
-    meta.added = Number(meta.added) || Date.now();
-    meta.installPath = typeof meta.installPath === 'string' ? meta.installPath : '';
-    meta.pfp = typeof meta.pfp === 'string' ? meta.pfp : null;
-    meta.background = typeof meta.background === 'string' ? meta.background : null;
-    meta.description = typeof meta.description === 'string' ? meta.description : '';
-    games.push(meta);
-    ids.add(meta.id);
-  }
 
-  // Ensure the built-in entries we just seeded are in memory.
-  for (const built of BUILT_IN) {
-    if (!games.some((g) => g.id === built.id)) games.push(built);
+    games.push({
+      id: meta.id,
+      title: meta.title.trim().slice(0, 80) || 'Untitled',
+      genre: VALID_GENRES.includes(meta.genre) ? meta.genre : 'Adventure',
+      theme: VALID_THEMES.includes(meta.theme) ? meta.theme : 'neon',
+      description: typeof meta.description === 'string' ? meta.description : '',
+      source: meta.source === 'built-in' ? 'built-in' : 'imported',
+      favorite: Boolean(meta.favorite),
+      added: Number(meta.added) || Date.now(),
+      installPath: typeof meta.installPath === 'string' ? meta.installPath : '',
+      pfp: typeof meta.pfp === 'string' ? meta.pfp : null,
+      background: typeof meta.background === 'string' ? meta.background : null,
+      history: sanitizeHistory(meta.history),
+      archivedSeconds: Math.max(0, Number(meta.archivedSeconds) || 0)
+    });
   }
+}
+
+/** Make `root` the active Game folder, create it if needed, and load its games. */
+function activateGamesRoot(root) {
+  fs.mkdirSync(root, { recursive: true });
+  gamesRoot = root;
+  writeConfig({ gamesRoot: root });
+  loadGamesFromDisk();
+  return games.length;
 }
 
 function byId(id) {
@@ -255,28 +225,48 @@ function recordSession(game, segments) {
   return added;
 }
 
-// ---------------------------------------------------------------------------
-// Game launching (real executables) with automatic tracking
-// ---------------------------------------------------------------------------
-let activeLaunch = null;
-let mainWindow = null;
-
 function finalizeLaunch() {
   if (!activeLaunch) return;
   const { id, start } = activeLaunch;
   const end = Date.now();
   const game = byId(id);
-  if (game && end > start) recordSession(game, [{ start, end }]);
   activeLaunch = null;
+  if (game && end > start) recordSession(game, [{ start, end }]);
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('playtime-updated', id);
   }
+}
+
+function requireFolder() {
+  if (!gamesRoot) throw new Error('Choose where to create the Game folder first.');
 }
 
 // ---------------------------------------------------------------------------
 // IPC handlers
 // ---------------------------------------------------------------------------
 function registerIpc() {
+  ipcMain.handle('get-setup-state', () => ({
+    configured: Boolean(gamesRoot),
+    gamesRoot: gamesRoot || ''
+  }));
+
+  ipcMain.handle('choose-games-location', async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose where to create the "Game" folder',
+      buttonLabel: 'Use this location',
+      properties: ['openDirectory', 'createDirectory']
+    });
+    if (result.canceled || !result.filePaths.length) return { cancelled: true };
+
+    const root = path.join(result.filePaths[0], GAME_FOLDER_NAME);
+    if (fs.existsSync(root) && !fs.statSync(root).isDirectory()) {
+      throw new Error(`"${root}" exists and is not a folder.`);
+    }
+    const existed = fs.existsSync(root);
+    const recovered = activateGamesRoot(root);
+    return { cancelled: false, gamesRoot: root, existed, recovered };
+  });
+
   ipcMain.handle('get-games', () => games.map(serialize));
 
   ipcMain.handle('get-game', (_e, id) => {
@@ -285,8 +275,9 @@ function registerIpc() {
   });
 
   ipcMain.handle('add-game', (_e, fields = {}) => {
+    requireFolder();
     const title = String(fields.title || '').trim();
-    if (!title) throw new Error('A game title is required.');
+    if (!title) throw new Error('A game name is required.');
     const id = `game-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const dir = gameDir(id);
     fs.mkdirSync(dir, { recursive: true });
@@ -300,12 +291,13 @@ function registerIpc() {
       title: title.slice(0, 80),
       genre: VALID_GENRES.includes(fields.genre) ? fields.genre : 'Adventure',
       theme: VALID_THEMES.includes(fields.theme) ? fields.theme : 'neon',
-      description: String(fields.description || 'A new world in the archive.').slice(0, 2000),
+      description: String(fields.description || '').slice(0, 2000),
       source: 'imported',
       favorite: false,
       added: Date.now(),
       installPath: String(fields.installPath || '').trim(),
-      pfp, background,
+      pfp,
+      background,
       history: {},
       archivedSeconds: 0
     };
@@ -315,6 +307,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('update-game', (_e, id, fields = {}) => {
+    requireFolder();
     const game = byId(id);
     if (!game) throw new Error('Game not found.');
     const dir = gameDir(id);
@@ -350,6 +343,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('remove-game', (_e, id) => {
+    requireFolder();
     const game = byId(id);
     if (!game) return false;
     try { fs.rmSync(gameDir(id), { recursive: true, force: true }); } catch {}
@@ -376,12 +370,14 @@ function registerIpc() {
     if (!game || !game.installPath || !fs.existsSync(game.installPath)) {
       return { launched: false, error: 'No launchable executable for this game.' };
     }
+    if (activeLaunch) {
+      return { launched: false, error: 'A game is already running.' };
+    }
     try {
       const { spawn } = require('child_process');
       const useShell = /\.(bat|cmd)$/i.test(game.installPath);
       const child = spawn(game.installPath, [], { detached: false, stdio: 'ignore', shell: useShell });
-      const start = Date.now();
-      activeLaunch = { id, start, child };
+      activeLaunch = { id, start: Date.now(), child };
       child.on('exit', () => finalizeLaunch());
       child.on('error', () => finalizeLaunch());
       return { launched: true };
@@ -391,7 +387,6 @@ function registerIpc() {
   });
 
   ipcMain.handle('pick-executable', async () => {
-    if (!mainWindow) return null;
     const result = await dialog.showOpenDialog(mainWindow, {
       title: 'Select the game executable',
       properties: ['openFile'],
@@ -405,7 +400,6 @@ function registerIpc() {
   });
 
   ipcMain.handle('pick-image', async () => {
-    if (!mainWindow) return null;
     const result = await dialog.showOpenDialog(mainWindow, {
       title: 'Select an image',
       properties: ['openFile'],
@@ -418,11 +412,16 @@ function registerIpc() {
     return result.filePaths[0];
   });
 
-  ipcMain.handle('get-games-folder', () => GAMES_ROOT);
+  ipcMain.handle('get-games-folder', () => gamesRoot || '');
 
-  ipcMain.handle('open-games-folder', () => shell.openPath(GAMES_ROOT));
+  ipcMain.handle('open-games-folder', () => {
+    if (!gamesRoot) return 'The Game folder has not been created yet.';
+    return shell.openPath(gamesRoot);
+  });
 
-  ipcMain.handle('get-active-session', () => (activeLaunch ? { gameId: activeLaunch.id, startedAt: activeLaunch.start } : null));
+  ipcMain.handle('get-active-session', () =>
+    activeLaunch ? { gameId: activeLaunch.id, startedAt: activeLaunch.start } : null
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -437,6 +436,7 @@ function createWindow() {
     backgroundColor: '#0b0e14',
     title: 'Game Lord',
     icon: path.join(__dirname, 'assets', 'icon.png'),
+    autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -450,7 +450,17 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
-  loadGames();
+  // No File / Edit / View menu bar.
+  Menu.setApplicationMenu(null);
+
+  // Reopen the previously chosen Game folder if it still exists. Otherwise the
+  // renderer asks the user to choose a location on first launch.
+  const config = readConfig();
+  if (config.gamesRoot && fs.existsSync(config.gamesRoot)) {
+    gamesRoot = config.gamesRoot;
+    loadGamesFromDisk();
+  }
+
   registerIpc();
   createWindow();
 
@@ -460,7 +470,6 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', () => {
-  // Record any still-running launch before we exit.
   if (activeLaunch) finalizeLaunch();
 });
 
