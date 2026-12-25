@@ -12,7 +12,7 @@ const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="#i-${nam
 const fileUrl = (p) => 'file:///' + String(p).replace(/\\/g, '/').replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
 
 const VALID_ROUTES = ['home', 'games', 'favorites', 'playtime'];
-const GENRES = ['RPG', 'Action', 'Adventure', 'Strategy', 'Racing'];
+const GENRES = ['RPG', 'Action', 'Adventure', 'Strategy', 'Racing', 'Visual Novel'];
 
 let games = [];          // serialized from main process
 let activeSession = null; // { gameId, startedAt } while a game process is running
@@ -155,13 +155,14 @@ function gameCard(game) {
   const fav = isFavorite(game);
   const id = esc(game.id);
   const title = esc(game.title);
-  return `<article class="game-card">
+  const hasBg = Boolean(game.backgroundDataUrl);
+  return `<article class="game-card ${hasBg ? 'has-bg' : ''}" ${hasBg ? `data-palette-id="${id}"` : ''}>
     <button type="button" class="cover-button" data-details="${id}" aria-label="Open ${title}">
       <div class="game-cover">
         ${cover(game, `cover-${game.id}`)}
         <span class="source-badge ${game.source}">${sourceLabel(game.source)}</span>
-        <span class="cover-cta">${icon('arrow-up-right')} Open game</span>
         ${game.pfpDataUrl ? `<span class="cover-pfp">${pfpMarkup(game)}</span>` : ''}
+        <span class="cover-cta">${icon('arrow-up-right')} Open game</span>
       </div>
     </button>
     <button type="button" class="favorite-button ${fav ? 'is-favorite' : ''}" data-favorite="${id}"
@@ -178,6 +179,68 @@ function gameCard(game) {
       </div>
     </div>
   </article>`;
+}
+
+/* ---------- card colors from the background image ---------- */
+const paletteCache = new Map();
+const colorDistance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+function extractPalette(img) {
+  const size = 48;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, size, size);
+  const { data } = ctx.getImageData(0, 0, size, size);
+
+  const buckets = new Map();
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i], g = data[i + 1], b = data[i + 2];
+    const max = Math.max(r, g, b), min = Math.min(r, g, b);
+    if (max < 45) continue; // skip near-black so the frame stays visible
+    const sat = max === 0 ? 0 : (max - min) / max;
+    const key = `${r >> 5},${g >> 5},${b >> 5}`;
+    const e = buckets.get(key) || { n: 0, r: 0, g: 0, b: 0, sat: 0 };
+    e.n++; e.r += r; e.g += g; e.b += b; e.sat += sat;
+    buckets.set(key, e);
+  }
+
+  const ranked = [...buckets.values()]
+    .map((e) => ({ color: [e.r / e.n, e.g / e.n, e.b / e.n], score: e.n * (0.4 + e.sat / e.n) }))
+    .sort((a, b) => b.score - a.score);
+
+  const picked = [];
+  for (const c of ranked) {
+    if (picked.every((p) => colorDistance(p.color, c.color) > 70)) picked.push(c);
+    if (picked.length === 3) break;
+  }
+  if (!picked.length) return null;
+  while (picked.length < 3) picked.push(picked[0]);
+  return picked.map((p) => `rgb(${p.color.map(Math.round).join(',')})`);
+}
+
+function applyCardPalettes() {
+  document.querySelectorAll('[data-palette-id]').forEach((el) => {
+    const game = games.find((g) => g.id === el.dataset.paletteId);
+    if (!game || !game.backgroundDataUrl) return;
+    const url = game.backgroundDataUrl;
+    const key = `${game.id}:${url.length}:${url.slice(-32)}`;
+    const apply = (p) => {
+      if (!p) return;
+      el.style.setProperty('--c1', p[0]);
+      el.style.setProperty('--c2', p[1]);
+      el.style.setProperty('--c3', p[2]);
+    };
+    if (paletteCache.has(key)) return apply(paletteCache.get(key));
+    const img = new Image();
+    img.onload = () => {
+      const p = extractPalette(img);
+      paletteCache.set(key, p);
+      apply(p);
+    };
+    img.src = url;
+  });
 }
 
 /* ---------- home ---------- */
@@ -200,6 +263,7 @@ function renderHome() {
     : (games.length === 0 ? 'Add your first game to see it here.' : 'Favorite a game to see it here.');
 
   renderFeatured();
+  applyCardPalettes();
   $('homeWeekTotal').textContent = formatDuration(getSeries(7).reduce((s, d) => s + d.seconds, 0));
   renderChart('homeMiniChart', { days: 7, compact: true });
 }
@@ -230,6 +294,7 @@ function renderLibrary() {
 
   $('libraryGames').classList.toggle('is-list', state.layout === 'list');
   $('libraryGames').innerHTML = list.map(gameCard).join('');
+  applyCardPalettes();
   $('libraryResultCount').textContent = `${list.length} ${list.length === 1 ? 'game' : 'games'}`;
   $('libraryEmpty').hidden = list.length > 0;
 
@@ -445,18 +510,10 @@ function openDetails(id) {
 /* ---------- live session UI ---------- */
 function updateSessionUI() {
   $('liveSession').hidden = !activeSession;
-  $('sidebarTimer').hidden = !activeSession;
   if (activeSession) {
     const game = games.find((g) => g.id === activeSession.gameId);
-    const time = formatTimer(liveMs());
     $('liveSessionName').textContent = game ? game.title : '';
-    $('liveSessionTime').textContent = time;
-    $('sidebarTimer').textContent = time;
-    $('sidebarStatus').textContent = `Tracking ${game ? game.title : ''}`;
-    $('sidebarHint').textContent = 'The session started automatically.';
-  } else {
-    $('sidebarStatus').textContent = 'Waiting for a game';
-    $('sidebarHint').textContent = 'Tracking begins automatically when a game is launched.';
+    $('liveSessionTime').textContent = formatTimer(liveMs());
   }
   document.querySelectorAll('[data-game-total]').forEach((el) => {
     const game = games.find((g) => g.id === el.dataset.gameTotal);
@@ -685,6 +742,11 @@ window.addEventListener('scroll', () => {
   if (!headerTicking) { headerTicking = true; requestAnimationFrame(updateHeaderOnScroll); }
 }, { passive: true });
 $('topbar').addEventListener('focusin', () => document.body.classList.remove('header-hidden'));
+// Scrolling hides the top bar (and its window controls); moving to the very top edge brings it back.
+document.addEventListener('mousemove', (e) => { if (e.clientY <= 4) document.body.classList.remove('header-hidden'); });
+$('winMin').addEventListener('click', () => api.minimizeWindow());
+$('winMax').addEventListener('click', () => api.toggleMaximizeWindow());
+$('winClose').addEventListener('click', () => api.closeWindow());
 
 document.addEventListener('click', (event) => {
   let el;
@@ -763,7 +825,6 @@ $('setupChoose').addEventListener('click', async () => {
 
 $('menuToggle').addEventListener('click', () => setNavigation(!$('sidebar').classList.contains('open')));
 $('navScrim').addEventListener('click', () => setNavigation(false));
-$('brandHome').addEventListener('click', (e) => { e.preventDefault(); navigate('home'); });
 
 $('gameDialog').addEventListener('close', () => { currentGameId = null; });
 ['gameDialog', 'editDialog'].forEach((id) => {

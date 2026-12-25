@@ -1271,3 +1271,92 @@ html, body, * { scrollbar-width: none; -ms-overflow-style: none; }
 .setup-text strong { color: var(--gold); }
 .setup-error { margin-bottom: 12px; color: #ff9aa6; font-size: 11px; }
 .setup-card .form-actions { justify-content: flex-start; margin-top: 18px; }
+
+/* ---- Frameless window: top bar is the drag handle ---- */
+.topbar { -webkit-app-region: drag; user-select: none; }
+.topbar button, .topbar a, .topbar .window-controls { -webkit-app-region: no-drag; }
+.topbar-center { margin-right: auto; }
+
+/* Window controls stay invisible until the pointer reaches them. */
+.window-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+  padding: 4px;
+  border-radius: 9px;
+}
+.win-btn {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 28px;
+  padding: 0;
+  color: #c9d4e6;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  opacity: 0;
+  transition: opacity .18s, background .18s, color .18s;
+}
+.win-btn .icon { width: 14px; height: 14px; }
+.window-controls:hover .win-btn,
+.win-btn:focus-visible { opacity: 1; }
+.win-btn:hover { background: #1c2638; }
+.win-close:hover { color: #fff; background: #c42b3a; }
+
+/* ---- Sidebar settings ---- */
+.settings-block { margin-top: 14px; }
+.settings-block .sidebar-label { margin-bottom: 6px; }
+.settings-block .nav-item { font-size: 11px; padding: 9px 12px; }
+.settings-block .nav-item .icon { width: 16px; height: 16px; }
+.category-dot.violet-dot { background: #b58cff; }
+
+/* ---- Profile picture: larger, under the Built-in / Imported badge ---- */
+.cover-pfp {
+  top: 46px;
+  left: 12px;
+  right: auto;
+  bottom: auto;
+  width: 66px;
+  height: 66px;
+  border: 2px solid #ffffffb3;
+  box-shadow: 0 6px 18px #00000080;
+}
+.is-list .cover-pfp { top: 40px; width: 58px; height: 58px; }
+
+/* ---- Cards with a background image: transparent info area and an animated gradient frame ---- */
+@property --angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+@keyframes border-spin {
+  to { --angle: 360deg; }
+}
+
+.game-card.has-bg {
+  --c1: #e7bb69;
+  --c2: #c9ced9;
+  --c3: #2a3347;
+  background: transparent;
+  border: 0;
+}
+.game-card.has-bg::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  padding: 2px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: conic-gradient(from var(--angle), var(--c1), var(--c2), var(--c3), var(--c1));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  animation: border-spin 5s linear infinite;
+}
+.game-card.has-bg .game-info {
+  background: transparent;
+}
+.game-card.has-bg:hover { box-shadow: 0 12px 30px #00000055; border: 0; }

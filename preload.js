@@ -3,6 +3,9 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  minimizeWindow: () => ipcRenderer.invoke('window-minimize'),
+  toggleMaximizeWindow: () => ipcRenderer.invoke('window-toggle-maximize'),
+  closeWindow: () => ipcRenderer.invoke('window-close'),
   getSetupState: () => ipcRenderer.invoke('get-setup-state'),
   chooseGamesLocation: () => ipcRenderer.invoke('choose-games-location'),
   getGames: () => ipcRenderer.invoke('get-games'),
