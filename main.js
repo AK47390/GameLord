@@ -23,7 +23,7 @@ let games = [];
 let mainWindow = null;
 let activeLaunch = null;
 
-const VALID_GENRES = ['RPG', 'Action', 'Adventure', 'Strategy', 'Racing'];
+const VALID_GENRES = ['RPG', 'Action', 'Adventure', 'Strategy', 'Racing', 'Visual Novel'];
 const VALID_THEMES = ['ember', 'neon', 'gold', 'ocean', 'shadow', 'space'];
 
 // ---------------------------------------------------------------------------
@@ -245,6 +245,14 @@ function requireFolder() {
 // IPC handlers
 // ---------------------------------------------------------------------------
 function registerIpc() {
+  ipcMain.handle('window-minimize', (e) => { BrowserWindow.fromWebContents(e.sender)?.minimize(); });
+  ipcMain.handle('window-toggle-maximize', (e) => {
+    const w = BrowserWindow.fromWebContents(e.sender);
+    if (!w) return;
+    if (w.isMaximized()) w.unmaximize(); else w.maximize();
+  });
+  ipcMain.handle('window-close', (e) => { BrowserWindow.fromWebContents(e.sender)?.close(); });
+
   ipcMain.handle('get-setup-state', () => ({
     configured: Boolean(gamesRoot),
     gamesRoot: gamesRoot || ''
@@ -435,6 +443,7 @@ function createWindow() {
     minHeight: 640,
     backgroundColor: '#0b0e14',
     title: 'Game Lord',
+    frame: false,
     icon: path.join(__dirname, 'assets', 'icon.png'),
     autoHideMenuBar: true,
     webPreferences: {
