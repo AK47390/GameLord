@@ -43,11 +43,13 @@ test('a game that is not a launcher game is never "following", whatever the timi
   assert.equal(nextState({ ...base, seen: true, lastSeen: 0 }, GRACE_MS + 1, false).finish, true);
 });
 
-test('a launcher game that exits slowly does not wait for a hand-off', () => {
+test('a launcher that stayed open for minutes (HoYoPlay updating) still waits for the game', () => {
   const s = { childAlive: false, launcher: true, quick: false, seen: false, lastSeen: 0, exitedAt: 0 };
   const r = nextState(s, 10_000, false);
-  assert.notEqual(r.phase, 'following');
-  assert.equal(r.finish, true);
+  assert.equal(r.phase, 'following');
+  assert.equal(r.finish, false);
+  assert.equal(nextState(s, 10_000 + HANDOFF_WAIT_MS + 1000, false).finish, true);
+  assert.equal(nextState(s, 10_000, true).phase, 'running', 'game found: recording');
 });
 
 test('a quick launcher hand-off stays open until the game process appears', () => {

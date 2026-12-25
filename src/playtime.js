@@ -6,7 +6,8 @@
 //  - The program the user started is the "launched program" (for a launcher this is the launcher).
 //  - While the session is open, Windows is polled every few seconds for processes that run from
 //    the game's folder (the folder that holds the chosen executable). Those are the game.
-//  - A launcher often exits before the game starts, so after a quick exit the session stays open
+//  - A launcher game (marked in the editor) may close before the game starts, and some launchers
+//    (HoYoPlay, for example) stay open for minutes first. For those games the session stays open
 //    ("Following launcher") until a game process appears. It ends once the game has been gone for
 //    a while, or if no game appears within the hand-off wait.
 //  - Only time while something is running is recorded.
@@ -101,10 +102,12 @@ function nextState(s, now, gameRunning) {
   }
   if (!s.seen) {
     // The program has gone and no game process is running yet.
-    if (!s.launcher || !s.quick) {
-      // Not a launcher hand-off, so there is nothing to wait for.
+    if (!s.launcher) {
+      // Not a launcher game, so there is nothing to wait for.
       return { phase: 'closing', seen: false, lastSeen: s.lastSeen, finish: true };
     }
+    // A launcher game: it may close at any time after handing off (launchers such as HoYoPlay can
+    // stay open for minutes while they update, then close as they start the game). So wait, however long it was open.
     const waited = now - s.exitedAt;
     return { phase: 'following', seen: false, lastSeen: s.lastSeen, finish: waited > HANDOFF_WAIT_MS };
   }
@@ -325,7 +328,7 @@ function launch(game) {
     l.exitedAt = Date.now();
     l.lastActive = l.exitedAt;
     // Only a game marked as a launcher game may hand off. Any other program that exits is simply finished.
-    l.quick = l.launcher && l.exitedAt - l.start < QUICK_EXIT_MS;
+    l.quick = l.launcher && l.exitedAt - l.start < QUICK_EXIT_MS; // kept for the event log only
     addEvent(`${l.exeName || 'The program'} exited after ${Math.round((l.exitedAt - l.start) / 1000)}s`
       + (l.launcher ? ' (launcher game: waiting for the game)' : ''));
     tick();
