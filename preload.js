@@ -3,6 +3,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  getSetupState: () => ipcRenderer.invoke('get-setup-state'),
+  chooseGamesLocation: () => ipcRenderer.invoke('choose-games-location'),
   getGames: () => ipcRenderer.invoke('get-games'),
   getGame: (id) => ipcRenderer.invoke('get-game', id),
   addGame: (fields) => ipcRenderer.invoke('add-game', fields),

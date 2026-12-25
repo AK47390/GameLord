@@ -5,16 +5,15 @@ It is built from the Game Lord "Archive" concept: Home, All games, Favorites, an
 
 ## Features
 
-- **`games` folder.** On first launch Game Lord creates a `games` folder in its data directory
-  (Windows: `%APPDATA%\Game Lord\games`; the path is also shown via "Open games folder" in the sidebar).
-  The built-in games are seeded there, one subfolder per game with a `meta.json` file.
-- **Name, picture, and background.** Every game can be renamed, given a profile picture (shown on its
-  cover card and detail view), and a background image (replaces the generated cover art).
-- **Real launching.** Set a game's executable (`.exe`, `.bat`, `.cmd`) and press **Play**. Game Lord starts it
-  and tracks the session automatically; the time is saved when the process exits.
-- **Playtime statistics.** Daily charts (7 and 30 days), today / last 7 days / all-time totals,
-  and a per-game breakdown. Sessions that cross midnight are split across days.
-- Favorites, search, genre and source filters, and a grid/list library view.
+- **First launch setup.** Game Lord asks where to create a folder named `Game`. Every game is stored inside it.
+- **Everything is saved in the Game folder.** Each game has its own subfolder with its name, genre, pictures,
+  executable path, favorite flag, and daily playtime. Uninstalling the app leaves this folder alone, so reinstalling
+  and choosing the same location restores your library and statistics.
+- **Name, picture, and background.** Every game can be renamed, given a profile picture, and a background image.
+- **Real launching.** Set a game's executable (`.exe`, `.bat`, `.cmd`) and press **Play**. Playtime is tracked
+  automatically and saved when the process exits.
+- **Playtime statistics.** Daily charts (7 and 30 days), today / last 7 days / all-time totals, and a per-game breakdown.
+- Favorites, search, filters, and a grid/list library view.
 
 ## Development
 
@@ -30,16 +29,17 @@ npm install
 npm run dist       # produces dist/win-unpacked/Game Lord.exe
 ```
 
-`npm run dist` uses electron-builder with the `dir` target, which produces an unpacked folder containing
-`Game Lord.exe` (no installer, so no Wine is needed). Run it on Windows, or on Linux/macOS with
-internet access to the Electron release host. The build downloads the Windows Electron runtime.
+The GitHub Actions workflow in `.github/workflows/build-windows.yml` builds the app on a Windows runner
+and publishes it as a downloadable artifact.
 
 ## Data layout
 
 ```
-<userData>/games/
-  emberfall/
-    meta.json        # title, genre, theme, description, favorite, executable path, playtime history
+<chosen location>/Game/
+  <game-id>/
+    meta.json        # name, genre, theme, description, favorite, executable path, playtime history
     pfp.png          # profile picture (optional)
     bg.png           # background image (optional)
+
+<per-user app data>/config.json   # remembers which Game folder to use
 ```

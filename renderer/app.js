@@ -197,7 +197,7 @@ function renderHome() {
   $('homeEmpty').hidden = recent.length > 0 || favorite.length > 0;
   $('homeEmptyText').textContent = filtering
     ? 'Try another search or change your filters.'
-    : 'Favorite a game to see it here.';
+    : (games.length === 0 ? 'Add your first game to see it here.' : 'Favorite a game to see it here.');
 
   renderFeatured();
   $('homeWeekTotal').textContent = formatDuration(getSeries(7).reduce((s, d) => s + d.seconds, 0));
@@ -206,7 +206,15 @@ function renderHome() {
 
 function renderFeatured() {
   const game = [...games].sort((a, b) => b.added - a.added)[0];
-  if (!game) return;
+  if (!game) {
+    $('featuredTitle').textContent = 'No games yet';
+    $('featuredText').textContent = 'Press “Add game” to add your first game to the Game folder.';
+    $('featuredNote').textContent = '';
+    $('featuredOpen').hidden = true;
+    $('heroBg').innerHTML = '';
+    return;
+  }
+  $('featuredOpen').hidden = false;
   $('featuredTitle').textContent = game.title;
   $('featuredText').textContent = game.description || 'A new world in the archive.';
   $('featuredNote').textContent = `${sourceLabel(game.source)} · ${game.genre}`;
@@ -226,10 +234,12 @@ function renderLibrary() {
   $('libraryEmpty').hidden = list.length > 0;
 
   const noFavorites = state.route === 'favorites' && favoriteGames().length === 0;
-  $('libraryEmptyTitle').textContent = noFavorites ? 'No favorites yet' : 'No matching games';
+  const noGames = games.length === 0;
+  $('libraryEmptyTitle').textContent = noFavorites ? 'No favorites yet' : (noGames ? 'No games yet' : 'No matching games');
   $('libraryEmptyText').textContent = noFavorites
     ? 'Tap the heart on a game to add it to this collection.'
-    : 'Try another search or change your genre and source filters.';
+    : (noGames ? 'Press “Add game” to add your first game to the Game folder.'
+      : 'Try another search or change your genre and source filters.');
 
   document.querySelectorAll('[data-layout]').forEach((b) => {
     const active = b.dataset.layout === state.layout;
@@ -463,9 +473,39 @@ function updateSessionUI() {
 
 /* ---------- data refresh ---------- */
 async function reload() {
+  const setup = await api.getSetupState();
+  $('setupOverlay').hidden = setup.configured;
+  if (!setup.configured) {
+    games = [];
+    activeSession = null;
+    refreshViews();
+    return;
+  }
   games = await api.getGames();
   activeSession = await api.getActiveSession();
   refreshViews();
+}
+
+/* Ask for a location, create "Game" there, and restore any library found in it. */
+async function chooseGamesLocation() {
+  try {
+    const result = await api.chooseGamesLocation();
+    if (result.cancelled) return false;
+    await reload();
+    if (result.existed && result.recovered > 0) {
+      showToast(`Restored ${result.recovered} ${result.recovered === 1 ? 'game' : 'games'} from your Game folder`);
+    } else if (result.existed) {
+      showToast('Using your existing Game folder');
+    } else {
+      showToast('Game folder created');
+    }
+    return true;
+  } catch (err) {
+    $('setupError').textContent = String(err && err.message ? err.message : err);
+    $('setupError').hidden = false;
+    showToast(String(err && err.message ? err.message : err), true);
+    return false;
+  }
 }
 function refreshViews() {
   renderRoute();
@@ -714,6 +754,11 @@ $('clearBg').addEventListener('click', () => clearImage('bg'));
 $('openFolder').addEventListener('click', async () => {
   const err = await api.openGamesFolder();
   if (err) showToast(err, true);
+});
+$('changeFolder').addEventListener('click', chooseGamesLocation);
+$('setupChoose').addEventListener('click', async () => {
+  $('setupError').hidden = true;
+  await chooseGamesLocation();
 });
 
 $('menuToggle').addEventListener('click', () => setNavigation(!$('sidebar').classList.contains('open')));
