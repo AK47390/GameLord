@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getActiveSession: () => ipcRenderer.invoke('get-active-session'),
   onPlaytimeUpdated: on('playtime-updated'),
   onPlaytimeSaved: on('playtime-saved'),
+  onPlaytimePhase: on('playtime-phase'),
 
   // pickers and folders
   pickExecutable: () => ipcRenderer.invoke('pick-executable'),

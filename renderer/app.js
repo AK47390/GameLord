@@ -19,7 +19,6 @@ const PAGE_FOR_ROUTE = { home: 'homePage', games: 'libraryPage', favorites: 'lib
 
 let games = [];            // serialized games from the main process
 let activeSession = null;  // { gameId, startedAt } while a game process is running
-let checkpoints = [];      // times (ms) of the checkpoints saved during the current session
 let currentGameId = null;
 let toastTimer;
 
@@ -453,7 +452,7 @@ function renderQuestLog() {
     el.innerHTML = `<div class="quest-head"><h2>Quest log</h2><span class="quest-badge idle">Idle</span></div>
       <div class="quest-idle">
         <p>No quest is running.</p>
-        <p class="counter-note">Start a game from Game Lord and its time is logged here, one checkpoint at a time.</p>
+        <p class="counter-note">Start a game from Game Lord. Its time is written to the trail every minute, one save point at a time.</p>
       </div>`;
     return;
   }
@@ -462,18 +461,24 @@ function renderQuestLog() {
   const intoMinute = elapsed % 60000;
   const pct = (intoMinute / 60000) * 100;
   const nextIn = Math.ceil((60000 - intoMinute) / 1000);
-  const pips = checkpoints.length
-    ? checkpoints.slice(-12).map((t) => `<li class="pip" title="Checkpoint saved">${new Date(t).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' })}</li>`).join('')
-    : '<li class="pip pending">First checkpoint in a minute</li>';
-  el.innerHTML = `<div class="quest-head"><h2>Quest log</h2><span class="quest-badge">In progress</span></div>
+  const following = activeSession.phase === 'following';
+  const marks = activeSession.checkpoints || [];
+  const waymarks = marks.length
+    ? marks.slice(-10).map((t) => `<li class="waymark"><span class="waymark-stone" aria-hidden="true"></span><time datetime="${new Date(t).toISOString()}">${new Date(t).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' })}</time></li>`).join('')
+    : '<li class="waymark pending"><span class="waymark-stone" aria-hidden="true"></span><span>First save point in a minute</span></li>';
+  const status = following
+    ? `The launcher has closed. Following <strong>${esc(activeSession.exeName || 'the game')}</strong> until it starts.`
+    : `Next save point in ${nextIn}s`;
+  el.innerHTML = `<div class="quest-head"><h2>Quest log</h2>
+      <span class="quest-badge ${following ? 'following' : ''}">${following ? 'Following launcher' : 'Recording'}</span></div>
     <div class="quest-main">
-      <div class="quest-ring" style="--p:${pct.toFixed(2)}" role="img" aria-label="Time until the next checkpoint: ${nextIn} seconds">
+      <div class="quest-ring" style="--p:${pct.toFixed(2)}" role="img" aria-label="Time until the next save point: ${nextIn} seconds">
         <div class="quest-time" id="sessionTimerLarge">${formatTimer(elapsed)}</div>
       </div>
       <div class="quest-info">
         <div class="quest-game">${esc(game ? game.title : '')}</div>
-        <p class="quest-next">Next checkpoint in ${nextIn}s</p>
-        <ol class="checkpoints" aria-label="Checkpoints saved this session">${pips}</ol>
+        <p class="quest-next">${status}</p>
+        <ol class="waymarks" aria-label="Save points this session">${waymarks}</ol>
       </div>
     </div>`;
 }
@@ -739,7 +744,7 @@ function updateSessionUI() {
   if ($('detailSessionTimer') && $('detailStatus') && currentGameId) {
     const running = activeSession && activeSession.gameId === currentGameId;
     $('detailSessionTimer').textContent = running ? formatTimer(liveMs()) : '00:00:00';
-    $('detailStatus').textContent = running ? 'Tracking' : 'Idle';
+    $('detailStatus').textContent = running ? (activeSession.phase === 'following' ? 'Following launcher' : 'Tracking') : 'Idle';
   }
 }
 
@@ -819,8 +824,7 @@ async function launch(id) {
     showToast(result.error || 'Could not launch this game.', true);
     return;
   }
-  activeSession = { gameId: id, startedAt: Date.now() };
-  checkpoints = [];
+  activeSession = await api.getActiveSession() || { gameId: id, startedAt: Date.now(), phase: 'running', checkpoints: [] };
   closeLayer('gameLayer');
   refreshViews();
   showToast(`${game.title} launched. The quest log is recording.`);
@@ -1443,22 +1447,27 @@ window.addEventListener('hashchange', () => {
   renderRoute();
   animatePage(next);
 });
-window.addEventListener('resize', () => {});
 
-api.onPlaytimeUpdated(async () => {
+api.onPlaytimeUpdated(async ({ seconds }) => {
   // A tracked game has closed: take its final totals from the Game folder.
   activeSession = null;
-  checkpoints = [];
   games = await api.getGames();
   refreshViews();
-  showToast('Session saved to the quest log');
+  showToast(`Quest complete: ${formatDuration(seconds)} recorded`);
 });
 api.onPlaytimeSaved(async () => {
   // Checkpoint: the game is still running. Refresh totals and the quest log.
-  checkpoints.push(Date.now());
+  activeSession = await api.getActiveSession() || activeSession;
   games = await api.getGames();
   if (state.route === 'playtime') renderPlaytime();
   else updateSessionUI();
+});
+api.onPlaytimePhase((info) => {
+  if (!activeSession || activeSession.gameId !== info.gameId) return;
+  activeSession.phase = info.phase;
+  if (info.exeName) activeSession.exeName = info.exeName;
+  if (info.phase === 'following') showToast('The launcher closed. Following the game…');
+  refreshViews();
 });
 
 // Live ticking while a session runs.

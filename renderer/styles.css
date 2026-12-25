@@ -1562,19 +1562,54 @@ body.closing { opacity: 0; }
 .quest-time { position: relative; font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .quest-game { font-size: 16px; font-weight: 800; }
 .quest-next { margin-top: 6px; color: var(--muted); font-size: 11px; }
-.checkpoints { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 0; padding: 0; list-style: none; }
-.pip {
-  padding: 4px 9px;
+/* Save points are drawn as a trail of stones along a gold path, like waymarks on a quest route. */
+.waymarks {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.waymarks::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: 6px;
+  height: 2px;
+  background: linear-gradient(90deg, #6b5230, #2f3e58);
+  border-radius: 2px;
+}
+.waymark {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 5px;
   color: #f4e6c4;
-  background: #2a2112;
-  border: 1px solid #6b5230;
-  border-radius: 8px;
   font-size: 10px;
   font-variant-numeric: tabular-nums;
-  animation: pip-in .4s ease both;
+  animation: waymark-in .45s ease both;
 }
-.pip.pending { color: var(--muted); background: transparent; border: 1px dashed #2f3e58; animation: none; }
-@keyframes pip-in {
+.waymark-stone {
+  width: 13px;
+  height: 13px;
+  background: var(--gold);
+  border: 2px solid #0b0e14;
+  border-radius: 3px;
+  transform: rotate(45deg);
+  box-shadow: 0 0 10px #e7bb6966;
+}
+.waymark:last-child .waymark-stone { box-shadow: 0 0 0 4px #e7bb6938, 0 0 14px #e7bb6999; }
+.waymark.pending { color: var(--muted); animation: none; }
+.waymark.pending .waymark-stone { background: transparent; border: 1.5px dashed #46597a; box-shadow: none; }
+.quest-badge.following { color: #cfe2ff; background: #17263e; border: 1px solid #3d5f8f; animation: badge-pulse 2.4s ease-in-out infinite; }
+@keyframes badge-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 #4b8fff00; }
+  50% { box-shadow: 0 0 0 4px #4b8fff33; }
+}
+@keyframes waymark-in {
   from { opacity: 0; transform: translateY(4px) scale(.9); }
   to { opacity: 1; transform: none; }
 }

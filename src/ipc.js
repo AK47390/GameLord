@@ -243,4 +243,4 @@ async function extractIcon(game) {
   }
 }
 
-module.exports = { registerIpc, MAX_TAGS };
+module.exports = { registerIpc };

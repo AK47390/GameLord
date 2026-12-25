@@ -5,6 +5,7 @@ const { BrowserWindow } = require('electron');
 
 let mainWindow = null;
 let allowClose = false;
+const FORCE_CLOSE_MS = 2500; // the renderer's fade-out takes about 240 ms
 
 function getWindow() { return mainWindow; }
 
@@ -46,10 +47,11 @@ function createWindow() {
   mainWindow.on('enter-full-screen', () => sendToRenderer('window-state', { fullscreen: true }));
   mainWindow.on('leave-full-screen', () => sendToRenderer('window-state', { fullscreen: false }));
   mainWindow.on('close', (e) => {
-    if (!allowClose) {
-      e.preventDefault();
-      sendToRenderer('window-closing');
-    }
+    if (allowClose) return;
+    e.preventDefault();
+    sendToRenderer('window-closing');
+    // If the page never answers (for example, it is frozen), still close after a short wait.
+    setTimeout(() => confirmClose(), FORCE_CLOSE_MS);
   });
   mainWindow.on('closed', () => { mainWindow = null; });
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));

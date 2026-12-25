@@ -4,19 +4,37 @@
 const path = require('path');
 const fs = require('fs');
 const { spawn, execFile } = require('child_process');
-const { lib, dateKey, saveGame, byId } = require('./library');
+const { dateKey, saveGame, byId } = require('./library');
 
 const CHECKPOINT_MS = 60 * 1000;      // save progress this often while a game runs
 const QUICK_EXIT_MS = 30 * 1000;      // an exit sooner than this may be a launcher handing off
 const WATCH_POLL_MS = 5 * 1000;       // how often to check for the real game process
 const WATCH_GIVE_UP_MS = 90 * 1000;   // if the game never appears, stop waiting
 
-let activeLaunch = null;              // { id, start, savedUntil, timer, exeName, watch }
+let activeLaunch = null;   // { id, start, savedUntil, timer, watch, exeName, phase, checkpoints }
 let notify = () => {};
 
 function setNotifier(fn) { notify = fn; }
+
+/**
+ * phase: 'running'   the game process is up (or the game was started directly)
+ *        'following' the launcher handed off and exited; the game is still being looked for
+ */
 function getActiveSession() {
-  return activeLaunch ? { gameId: activeLaunch.id, startedAt: activeLaunch.start } : null;
+  if (!activeLaunch) return null;
+  return {
+    gameId: activeLaunch.id,
+    startedAt: activeLaunch.start,
+    phase: activeLaunch.phase,
+    exeName: activeLaunch.exeName,
+    checkpoints: activeLaunch.checkpoints.slice()
+  };
+}
+
+function setPhase(launch, phase) {
+  if (launch.phase === phase) return;
+  launch.phase = phase;
+  notify('playtime-phase', { gameId: launch.id, phase, exeName: launch.exeName });
 }
 
 /** Add time segments to a game's daily history, splitting sessions at midnight. */
@@ -47,7 +65,10 @@ function checkpoint() {
   if (!activeLaunch) return;
   const now = Date.now();
   const game = byId(activeLaunch.id);
-  if (game && now > activeLaunch.savedUntil) recordSession(game, [{ start: activeLaunch.savedUntil, end: now }]);
+  if (game && now > activeLaunch.savedUntil) {
+    recordSession(game, [{ start: activeLaunch.savedUntil, end: now }]);
+    activeLaunch.checkpoints.push(now);
+  }
   activeLaunch.savedUntil = now;
 }
 
@@ -55,10 +76,11 @@ function finish() {
   if (!activeLaunch) return;
   clearInterval(activeLaunch.timer);
   clearInterval(activeLaunch.watch);
-  const id = activeLaunch.id;
+  const { id, start } = activeLaunch;
   checkpoint();
+  const seconds = Math.max(0, Math.round((Date.now() - start) / 1000));
   activeLaunch = null;
-  notify('playtime-updated', id);
+  notify('playtime-updated', { gameId: id, seconds });
 }
 
 /** True when a process with this image name is running. Windows only. */
@@ -78,10 +100,15 @@ function watchForGameProcess() {
   const launch = activeLaunch;
   if (!launch || !launch.exeName) return finish();
   let seen = false;
+  setPhase(launch, 'following');
   launch.watch = setInterval(() => {
     isProcessRunning(launch.exeName, (running) => {
       if (activeLaunch !== launch) return;
-      if (running) { seen = true; return; }
+      if (running) {
+        seen = true;
+        setPhase(launch, 'running');
+        return;
+      }
       const elapsed = Date.now() - launch.start;
       if (seen || elapsed > WATCH_GIVE_UP_MS) finish();
     });
@@ -100,7 +127,8 @@ function launch(game) {
     const now = Date.now();
     activeLaunch = {
       id: game.id, start: now, savedUntil: now, timer: null, watch: null,
-      exeName: isScript ? null : path.basename(game.installPath)
+      exeName: isScript ? null : path.basename(game.installPath),
+      phase: 'running', checkpoints: []
     };
     activeLaunch.timer = setInterval(() => {
       checkpoint();
