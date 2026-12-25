@@ -490,15 +490,19 @@ function renderQuestLog() {
   const pct = (intoMinute / 60000) * 100;
   const nextIn = Math.ceil((60000 - intoMinute) / 1000);
   const following = activeSession.phase === 'following';
+  const closing = activeSession.phase === 'closing';
   const marks = activeSession.checkpoints || [];
   const waymarks = marks.length
     ? marks.slice(-10).map((t) => `<li class="waymark"><span class="waymark-stone" aria-hidden="true"></span><time datetime="${new Date(t).toISOString()}">${new Date(t).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' })}</time></li>`).join('')
     : '<li class="waymark pending"><span class="waymark-stone" aria-hidden="true"></span><span>First save point in a minute</span></li>';
   const status = following
     ? `The launcher has closed. Following <strong>${esc(activeSession.exeName || 'the game')}</strong> until it starts.`
-    : `Next save point in ${nextIn}s`;
+    : closing
+      ? 'Nothing from the game folder is running. Finishing the session…'
+      : `Next save point in ${nextIn}s`;
+  const badge = following ? ['following', 'Following launcher'] : closing ? ['closing', 'Closing'] : ['', 'Recording'];
   el.innerHTML = `<div class="quest-head"><h2>Quest log</h2>
-      <span class="quest-badge ${following ? 'following' : ''}">${following ? 'Following launcher' : 'Recording'}</span></div>
+      <span class="quest-badge ${badge[0]}">${badge[1]}</span></div>
     <div class="quest-main">
       <div class="quest-ring" style="--p:${pct.toFixed(2)}" role="img" aria-label="Time until the next save point: ${nextIn} seconds">
         <div class="quest-time" id="sessionTimerLarge">${formatTimer(elapsed)}</div>
@@ -773,7 +777,9 @@ function updateSessionUI() {
   if ($('detailSessionTimer') && $('detailStatus') && currentGameId) {
     const running = activeSession && activeSession.gameId === currentGameId;
     $('detailSessionTimer').textContent = running ? formatTimer(liveMs()) : '00:00:00';
-    $('detailStatus').textContent = running ? (activeSession.phase === 'following' ? 'Following launcher' : 'Tracking') : 'Idle';
+    $('detailStatus').textContent = running
+      ? ({ following: 'Following launcher', closing: 'Closing session' }[activeSession.phase] || 'Tracking')
+      : 'Idle';
   }
 }
 

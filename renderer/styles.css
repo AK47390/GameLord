@@ -1618,6 +1618,7 @@ body.closing { opacity: 0; }
 .waymark.pending { color: var(--muted); animation: none; }
 .waymark.pending .waymark-stone { background: transparent; border: 1.5px dashed #46597a; box-shadow: none; }
 .quest-badge.following { color: #cfe2ff; background: #17263e; border: 1px solid #3d5f8f; animation: badge-pulse 2.4s ease-in-out infinite; }
+.quest-badge.closing { color: #c9d2e0; background: #1c2230; border: 1px solid #3a4558; }
 @keyframes badge-pulse {
   0%, 100% { box-shadow: 0 0 0 0 #4b8fff00; }
   50% { box-shadow: 0 0 0 4px #4b8fff33; }

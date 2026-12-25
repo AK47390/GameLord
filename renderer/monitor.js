@@ -10,7 +10,8 @@ const clock = (totalSeconds) => {
 };
 const PHASE = {
   running: { label: 'Recording', badge: '' },
-  following: { label: 'Following launcher', badge: 'following' }
+  following: { label: 'Following launcher', badge: 'following' },
+  closing: { label: 'Closing session', badge: 'closing' }
 };
 
 let snapshot = null;

@@ -82,9 +82,14 @@ function cpuPercent(prevTicks, nowTicks, ms) {
 
 /**
  * Decides the session state after one poll. Pure, so the launcher cases can be tested.
- * s: { childAlive, quick, seen, lastSeen, exitedAt }
- *   quick  the launched program exited within QUICK_EXIT_MS of starting (a launcher hand-off is likely)
- *   seen   a game process has been found at some point in this session
+ * s: { childAlive, launcher, quick, seen, lastSeen, exitedAt }
+ *   launcher  the user marked this game as starting through a launcher
+ *   quick     the launched program exited within QUICK_EXIT_MS of starting (a hand-off is likely)
+ *   seen      a game process has been found at some point in this session
+ * Phases:
+ *   running    the launched program or a game process is alive
+ *   following  launcher games only: the launcher handed off and no game process has appeared yet
+ *   closing    nothing from the game folder is running any more; the session is about to end
  * Returns { phase, seen, lastSeen, finish }.
  */
 function nextState(s, now, gameRunning) {
@@ -95,12 +100,16 @@ function nextState(s, now, gameRunning) {
     return { phase: 'running', seen: true, lastSeen: now, finish: false };
   }
   if (!s.seen) {
-    // The launched program has gone and no game is running yet.
+    // The program has gone and no game process is running yet.
+    if (!s.launcher || !s.quick) {
+      // Not a launcher hand-off, so there is nothing to wait for.
+      return { phase: 'closing', seen: false, lastSeen: s.lastSeen, finish: true };
+    }
     const waited = now - s.exitedAt;
-    return { phase: 'following', seen: false, lastSeen: s.lastSeen, finish: !s.quick || waited > HANDOFF_WAIT_MS };
+    return { phase: 'following', seen: false, lastSeen: s.lastSeen, finish: waited > HANDOFF_WAIT_MS };
   }
-  // The game was running and is now gone.
-  return { phase: 'following', seen: true, lastSeen: s.lastSeen, finish: now - s.lastSeen > GRACE_MS };
+  // The game was running and is now gone. Give it a short grace period before ending.
+  return { phase: 'closing', seen: true, lastSeen: s.lastSeen, finish: now - s.lastSeen > GRACE_MS };
 }
 
 /** Add time segments to a game's daily history, splitting sessions at midnight. */
@@ -148,7 +157,12 @@ function addEvent(text) {
 function setPhase(launch, phase) {
   if (launch.phase === phase) return;
   launch.phase = phase;
-  addEvent(phase === 'following' ? 'Following the launcher: waiting for the game process' : 'Recording: game process running');
+  const text = {
+    running: 'Recording: game process running',
+    following: 'Following the launcher: waiting for the game process',
+    closing: 'Nothing from the game folder is running: finishing the session'
+  };
+  addEvent(text[phase] || phase);
   notify('playtime-phase', { gameId: launch.id, phase, exeName: launch.exeName });
 }
 
@@ -243,7 +257,7 @@ function tick() {
       addEvent(`Game process found: ${[...new Set(gameProcs.map((p) => p.name))].join(', ')}`);
     }
     const r = nextState({
-      childAlive: launch.childAlive, quick: launch.quick, seen: launch.seen,
+      childAlive: launch.childAlive, launcher: launch.launcher, quick: launch.quick, seen: launch.seen,
       lastSeen: launch.lastSeen, exitedAt: launch.exitedAt
     }, now, gameRunning);
     launch.seen = r.seen;

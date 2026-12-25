@@ -28,8 +28,30 @@ const { nextState, isUnder, cpuPercent, normalizeProcess, HANDOFF_WAIT_MS, GRACE
 
 /* ---------- pure policy ---------- */
 
+test('a game that is not a launcher game is never "following", whatever the timing', () => {
+  const base = { childAlive: false, launcher: false, seen: false, lastSeen: 0, exitedAt: 0 };
+  for (const quick of [true, false]) {
+    for (const now of [1_000, 60_000, 400_000]) {
+      const r = nextState({ ...base, quick }, now, false);
+      assert.notEqual(r.phase, 'following', `quick=${quick} now=${now}`);
+      assert.equal(r.finish, true, 'nothing to wait for, so it ends at once');
+    }
+  }
+  const afterGame = nextState({ ...base, seen: true, lastSeen: 0 }, 5_000, false);
+  assert.equal(afterGame.phase, 'closing');
+  assert.equal(afterGame.finish, false, 'short grace period while the game closes');
+  assert.equal(nextState({ ...base, seen: true, lastSeen: 0 }, GRACE_MS + 1, false).finish, true);
+});
+
+test('a launcher game that exits slowly does not wait for a hand-off', () => {
+  const s = { childAlive: false, launcher: true, quick: false, seen: false, lastSeen: 0, exitedAt: 0 };
+  const r = nextState(s, 10_000, false);
+  assert.notEqual(r.phase, 'following');
+  assert.equal(r.finish, true);
+});
+
 test('a quick launcher hand-off stays open until the game process appears', () => {
-  const s = { childAlive: false, quick: true, seen: false, lastSeen: 0, exitedAt: 0 };
+  const s = { childAlive: false, launcher: true, quick: true, seen: false, lastSeen: 0, exitedAt: 0 };
   const waiting = nextState(s, 60_000, false);
   assert.equal(waiting.phase, 'following');
   assert.equal(waiting.finish, false);
@@ -46,7 +68,7 @@ test('the session ends only after the game has been gone for the grace period', 
 });
 
 test('a launcher that never leads to a game ends after the hand-off wait', () => {
-  const s = { childAlive: false, quick: true, seen: false, lastSeen: 0, exitedAt: 0 };
+  const s = { childAlive: false, launcher: true, quick: true, seen: false, lastSeen: 0, exitedAt: 0 };
   assert.equal(nextState(s, HANDOFF_WAIT_MS - 1000, false).finish, false);
   assert.equal(nextState(s, HANDOFF_WAIT_MS + 1000, false).finish, true);
 });
@@ -153,7 +175,7 @@ test('launcher, then game, then close: the session follows all three', async () 
   // The game closes. Still open for the grace period, then ends.
   procs = [];
   playtime.pollNow();
-  assert.equal(playtime.getActiveSession().phase, 'following');
+  assert.equal(playtime.getActiveSession().phase, 'closing');
   fakeNow += GRACE_MS + 5000;
   playtime.pollNow();
   assert.equal(playtime.getActiveSession(), null, 'session ends after the game closes');
@@ -161,6 +183,6 @@ test('launcher, then game, then close: the session follows all three', async () 
   // The time counted runs from the start until the game closed, not the whole grace period.
   assert.ok(ended.seconds >= 150 && ended.seconds < 170, `counted ${ended.seconds}s`);
   // Phases in order: following (launcher gone), running (game found), following (game closed).
-  assert.deepEqual(phases.filter((p, i) => i === 0 || p !== phases[i - 1]), ['following', 'running', 'following']);
+  assert.deepEqual(phases.filter((p, i) => i === 0 || p !== phases[i - 1]), ['following', 'running', 'closing']);
   fs.rmSync(dir, { recursive: true, force: true });
 });
