@@ -8,20 +8,22 @@ const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron')
 // Where things live
 // ---------------------------------------------------------------------------
 // The user picks a location on first launch and Game Lord creates a folder
-// named "Game" there. Every game lives in its own subfolder of it, together
-// with its name, pictures, and playtime history. Because that folder is
-// outside the app's install directory, uninstalling the app leaves it intact;
-// reinstalling and choosing the same location restores the whole library.
+// named "Game" there. Every game gets its own subfolder, named after the game,
+// holding its metadata, pictures, and playtime history. That folder sits
+// outside the install directory, so uninstalling the app leaves it intact;
+// reinstalling and choosing the same location restores the library.
 //
 // A small pointer file (config.json) in the per-user app data directory
 // remembers which "Game" folder to use, so the app reopens it automatically.
 const GAME_FOLDER_NAME = 'Game';
 const CONFIG_FILE = () => path.join(app.getPath('userData'), 'config.json');
+const CHECKPOINT_MS = 60 * 1000; // playtime is saved this often while a game runs
 
 let gamesRoot = null; // absolute path of the "Game" folder once configured
 let games = [];
 let mainWindow = null;
-let activeLaunch = null;
+let activeLaunch = null; // { id, start, savedUntil, child, timer }
+let allowClose = false;
 
 const VALID_GENRES = ['RPG', 'Action', 'Adventure', 'Strategy', 'Racing', 'Visual Novel'];
 const VALID_THEMES = ['ember', 'neon', 'gold', 'ocean', 'shadow', 'space'];
@@ -50,14 +52,37 @@ function dateKey(date = new Date()) {
 }
 
 // ---------------------------------------------------------------------------
-// Per-game storage helpers
+// Folder naming: each game's folder is named after its title
 // ---------------------------------------------------------------------------
-function gameDir(id) {
-  return path.join(gamesRoot, id);
+const RESERVED_NAME = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
+
+function safeFolderName(title) {
+  let name = String(title)
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/, '')
+    .slice(0, 80);
+  if (!name) return 'Game';
+  if (RESERVED_NAME.test(name)) name = `${name}_`;
+  return name;
 }
 
-function metaPath(id) {
-  return path.join(gameDir(id), 'meta.json');
+/** A folder name under the Game folder that no other game is using. */
+function uniqueFolderName(base, ownFolder = null) {
+  let name = base;
+  let n = 2;
+  while (name !== ownFolder && fs.existsSync(path.join(gamesRoot, name))) {
+    name = `${base} (${n++})`;
+  }
+  return name;
+}
+
+// ---------------------------------------------------------------------------
+// Per-game storage helpers
+// ---------------------------------------------------------------------------
+function gameDir(game) {
+  return path.join(gamesRoot, game.folder);
 }
 
 function sanitizeHistory(value) {
@@ -88,7 +113,7 @@ function fileToDataUrl(file) {
 
 function readImageField(game, field) {
   if (!game[field]) return null;
-  return fileToDataUrl(path.join(gameDir(game.id), game[field]));
+  return fileToDataUrl(path.join(gameDir(game), game[field]));
 }
 
 function totalSecondsOf(game) {
@@ -99,6 +124,7 @@ function totalSecondsOf(game) {
 function serialize(game) {
   return {
     id: game.id,
+    folder: game.folder,
     title: game.title,
     genre: game.genre,
     theme: game.theme,
@@ -118,7 +144,8 @@ function serialize(game) {
 }
 
 function saveGame(game) {
-  fs.mkdirSync(gameDir(game.id), { recursive: true });
+  const dir = gameDir(game);
+  fs.mkdirSync(dir, { recursive: true });
   const meta = {
     id: game.id,
     title: game.title,
@@ -135,10 +162,23 @@ function saveGame(game) {
     archivedSeconds: game.archivedSeconds
   };
   // Write to a temp file first so an interrupted save cannot corrupt meta.json.
-  const target = metaPath(game.id);
+  const target = path.join(dir, 'meta.json');
   const temp = `${target}.tmp`;
   fs.writeFileSync(temp, JSON.stringify(meta, null, 2), 'utf8');
   fs.renameSync(temp, target);
+}
+
+/** Rename the game's folder so it matches the current title. */
+function renameFolderForTitle(game) {
+  const wanted = safeFolderName(game.title);
+  if (wanted === game.folder) return;
+  const target = uniqueFolderName(wanted, game.folder);
+  try {
+    fs.renameSync(gameDir(game), path.join(gamesRoot, target));
+    game.folder = target;
+  } catch {
+    // If the folder is open elsewhere (e.g. in Explorer), keep the old name.
+  }
 }
 
 function copyImage(srcPath, dir, baseName) {
@@ -169,8 +209,9 @@ function loadGamesFromDisk() {
     try { meta = JSON.parse(fs.readFileSync(mp, 'utf8')); } catch { continue; }
     if (!meta || typeof meta.id !== 'string' || typeof meta.title !== 'string') continue;
 
-    games.push({
+    const game = {
       id: meta.id,
+      folder: entry.name,
       title: meta.title.trim().slice(0, 80) || 'Untitled',
       genre: VALID_GENRES.includes(meta.genre) ? meta.genre : 'Adventure',
       theme: VALID_THEMES.includes(meta.theme) ? meta.theme : 'neon',
@@ -183,7 +224,10 @@ function loadGamesFromDisk() {
       background: typeof meta.background === 'string' ? meta.background : null,
       history: sanitizeHistory(meta.history),
       archivedSeconds: Math.max(0, Number(meta.archivedSeconds) || 0)
-    });
+    };
+    games.push(game);
+    // Older builds named folders by id; bring them in line with the title.
+    renameFolderForTitle(game);
   }
 }
 
@@ -198,6 +242,10 @@ function activateGamesRoot(root) {
 
 function byId(id) {
   return games.find((g) => g.id === id) || null;
+}
+
+function requireFolder() {
+  if (!gamesRoot) throw new Error('Choose where to create the Game folder first.');
 }
 
 // ---------------------------------------------------------------------------
@@ -225,20 +273,47 @@ function recordSession(game, segments) {
   return added;
 }
 
-function finalizeLaunch() {
-  if (!activeLaunch) return;
-  const { id, start } = activeLaunch;
-  const end = Date.now();
-  const game = byId(id);
-  activeLaunch = null;
-  if (game && end > start) recordSession(game, [{ start, end }]);
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('playtime-updated', id);
-  }
+function sendToRenderer(channel, payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
 }
 
-function requireFolder() {
-  if (!gamesRoot) throw new Error('Choose where to create the Game folder first.');
+/** Save the time played since the last checkpoint. Called periodically and at exit. */
+function checkpointLaunch() {
+  if (!activeLaunch) return;
+  const now = Date.now();
+  const game = byId(activeLaunch.id);
+  if (game && now > activeLaunch.savedUntil) {
+    recordSession(game, [{ start: activeLaunch.savedUntil, end: now }]);
+  }
+  activeLaunch.savedUntil = now;
+}
+
+function finalizeLaunch() {
+  if (!activeLaunch) return;
+  clearInterval(activeLaunch.timer);
+  const id = activeLaunch.id;
+  checkpointLaunch();
+  activeLaunch = null;
+  sendToRenderer('playtime-updated', id);
+}
+
+// ---------------------------------------------------------------------------
+// Executable icon -> profile picture
+// ---------------------------------------------------------------------------
+async function extractIconToGame(game) {
+  if (!game.installPath || !/\.exe$/i.test(game.installPath) || !fs.existsSync(game.installPath)) return false;
+  try {
+    const img = await app.getFileIcon(game.installPath, { size: 'large' });
+    if (!img || img.isEmpty()) return false;
+    const dir = gameDir(game);
+    removeOldImage(dir, game.pfp);
+    fs.writeFileSync(path.join(dir, 'pfp.png'), img.toPNG());
+    game.pfp = 'pfp.png';
+    saveGame(game);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -246,12 +321,19 @@ function requireFolder() {
 // ---------------------------------------------------------------------------
 function registerIpc() {
   ipcMain.handle('window-minimize', (e) => { BrowserWindow.fromWebContents(e.sender)?.minimize(); });
-  ipcMain.handle('window-toggle-maximize', (e) => {
+  ipcMain.handle('window-toggle-fullscreen', (e) => {
     const w = BrowserWindow.fromWebContents(e.sender);
-    if (!w) return;
-    if (w.isMaximized()) w.unmaximize(); else w.maximize();
+    if (w) w.setFullScreen(!w.isFullScreen());
   });
   ipcMain.handle('window-close', (e) => { BrowserWindow.fromWebContents(e.sender)?.close(); });
+  ipcMain.handle('window-confirm-close', (e) => {
+    allowClose = true;
+    BrowserWindow.fromWebContents(e.sender)?.close();
+  });
+  ipcMain.handle('get-window-state', (e) => {
+    const w = BrowserWindow.fromWebContents(e.sender);
+    return { fullscreen: Boolean(w && w.isFullScreen()) };
+  });
 
   ipcMain.handle('get-setup-state', () => ({
     configured: Boolean(gamesRoot),
@@ -282,12 +364,13 @@ function registerIpc() {
     return g ? serialize(g) : null;
   });
 
-  ipcMain.handle('add-game', (_e, fields = {}) => {
+  ipcMain.handle('add-game', async (_e, fields = {}) => {
     requireFolder();
     const title = String(fields.title || '').trim();
     if (!title) throw new Error('A game name is required.');
     const id = `game-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    const dir = gameDir(id);
+    const folder = uniqueFolderName(safeFolderName(title));
+    const dir = path.join(gamesRoot, folder);
     fs.mkdirSync(dir, { recursive: true });
 
     let pfp = null, background = null;
@@ -296,6 +379,7 @@ function registerIpc() {
 
     const game = {
       id,
+      folder,
       title: title.slice(0, 80),
       genre: VALID_GENRES.includes(fields.genre) ? fields.genre : 'Adventure',
       theme: VALID_THEMES.includes(fields.theme) ? fields.theme : 'neon',
@@ -311,6 +395,17 @@ function registerIpc() {
     };
     games.push(game);
     saveGame(game);
+    // No picture chosen: use the icon from the game's executable.
+    if (!pfp) await extractIconToGame(game);
+    return serialize(game);
+  });
+
+  ipcMain.handle('extract-exe-icon', async (_e, id) => {
+    requireFolder();
+    const game = byId(id);
+    if (!game) throw new Error('Game not found.');
+    const ok = await extractIconToGame(game);
+    if (!ok) throw new Error('Could not read an icon from this executable.');
     return serialize(game);
   });
 
@@ -318,15 +413,18 @@ function registerIpc() {
     requireFolder();
     const game = byId(id);
     if (!game) throw new Error('Game not found.');
-    const dir = gameDir(id);
 
-    if (typeof fields.title === 'string' && fields.title.trim()) game.title = fields.title.trim().slice(0, 80);
+    if (typeof fields.title === 'string' && fields.title.trim()) {
+      game.title = fields.title.trim().slice(0, 80);
+      renameFolderForTitle(game);
+    }
     if (fields.genre && VALID_GENRES.includes(fields.genre)) game.genre = fields.genre;
     if (fields.theme && VALID_THEMES.includes(fields.theme)) game.theme = fields.theme;
     if (typeof fields.description === 'string') game.description = fields.description.slice(0, 2000);
     if (typeof fields.installPath === 'string') game.installPath = fields.installPath.trim();
     if (typeof fields.favorite === 'boolean') game.favorite = fields.favorite;
 
+    const dir = gameDir(game);
     if (fields.pfpSrc !== undefined) {
       if (fields.pfpSrc && fs.existsSync(fields.pfpSrc)) {
         removeOldImage(dir, game.pfp);
@@ -354,7 +452,7 @@ function registerIpc() {
     requireFolder();
     const game = byId(id);
     if (!game) return false;
-    try { fs.rmSync(gameDir(id), { recursive: true, force: true }); } catch {}
+    try { fs.rmSync(gameDir(game), { recursive: true, force: true }); } catch {}
     games = games.filter((g) => g.id !== id);
     return true;
   });
@@ -365,12 +463,6 @@ function registerIpc() {
     game.favorite = Boolean(value);
     saveGame(game);
     return true;
-  });
-
-  ipcMain.handle('record-session', (_e, id, segments) => {
-    const game = byId(id);
-    if (!game || !Array.isArray(segments)) return 0;
-    return recordSession(game, segments);
   });
 
   ipcMain.handle('launch-game', (_e, id) => {
@@ -385,7 +477,12 @@ function registerIpc() {
       const { spawn } = require('child_process');
       const useShell = /\.(bat|cmd)$/i.test(game.installPath);
       const child = spawn(game.installPath, [], { detached: false, stdio: 'ignore', shell: useShell });
-      activeLaunch = { id, start: Date.now(), child };
+      const now = Date.now();
+      activeLaunch = { id, start: now, savedUntil: now, child, timer: null };
+      activeLaunch.timer = setInterval(() => {
+        checkpointLaunch();
+        sendToRenderer('playtime-saved', id);
+      }, CHECKPOINT_MS);
       child.on('exit', () => finalizeLaunch());
       child.on('error', () => finalizeLaunch());
       return { launched: true };
@@ -441,6 +538,8 @@ function createWindow() {
     height: 820,
     minWidth: 980,
     minHeight: 640,
+    fullscreen: true,
+    show: false,
     backgroundColor: '#0b0e14',
     title: 'Game Lord',
     frame: false,
@@ -454,8 +553,20 @@ function createWindow() {
     }
   });
 
-  mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  mainWindow.once('ready-to-show', () => mainWindow.show());
+  mainWindow.on('enter-full-screen', () => sendToRenderer('window-state', { fullscreen: true }));
+  mainWindow.on('leave-full-screen', () => sendToRenderer('window-state', { fullscreen: false }));
+
+  // Let the renderer fade out before the window really closes.
+  mainWindow.on('close', (e) => {
+    if (!allowClose) {
+      e.preventDefault();
+      sendToRenderer('window-closing');
+    }
+  });
   mainWindow.on('closed', () => { mainWindow = null; });
+
+  mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 }
 
 app.whenReady().then(() => {
