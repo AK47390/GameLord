@@ -4,11 +4,14 @@
   "productName": "Game Lord",
   "description": "Game Lord — a desktop game library, launcher and playtime statistics tracker.",
   "main": "main.js",
-  "author": "Game Lord",
+  "author": {
+    "name": "Master Mango"
+  },
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win --x64"
+    "dist": "electron-builder --win --x64",
+    "test": "node --test test/*.test.js"
   },
   "build": {
     "appId": "com.gamelord.app",
@@ -17,6 +20,7 @@
     "files": [
       "main.js",
       "preload.js",
+      "src/**/*",
       "renderer/**/*",
       "assets/icon.png"
     ],
@@ -25,11 +29,37 @@
       "buildResources": "assets"
     },
     "win": {
-      "target": "dir",
-      "artifactName": "GameLord-${version}.${ext}",
-      "icon": "assets/icon.png"
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "GameLord-${version}-${arch}.${ext}",
+      "icon": "assets/icon.png",
+      "publisherName": [
+        "Master Mango"
+      ],
+      "signAndEditExecutable": true
     },
-    "asar": true
+    "asar": true,
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "Game Lord",
+      "uninstallDisplayName": "Game Lord",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "GameLord-Setup-${version}.${ext}"
+    }
   },
   "devDependencies": {
     "electron": "^45.8.2",

@@ -1548,3 +1548,49 @@ body.closing { opacity: 0; }
 .game-card.has-bg .game-title, .game-card.has-bg .game-subtitle, .game-card.has-bg .game-meta {
   text-shadow: 0 1px 6px #000000b3;
 }
+
+/* ================= Folder scan review ================= */
+.scan-card { width: min(760px, 100%); padding: 0; }
+.scan-card .scan-path { margin-top: 6px; color: #7f92ae; font-size: 10px; word-break: break-all; }
+.scan-list { max-height: 52vh; overflow: auto; padding: 8px 24px; }
+.scan-row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 150px;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 0;
+  border-bottom: 1px solid #243047;
+}
+.scan-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--gold); }
+.scan-main { min-width: 0; }
+.scan-title { width: 100%; }
+.scan-row select { width: 100%; }
+
+/* ================= Setup warning ================= */
+.setup-warning {
+  margin-top: 12px;
+  padding: 10px 12px;
+  color: #ffd58a;
+  background: #3a2c1b;
+  border: 1px solid #6b5230;
+  border-radius: 10px;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+/* ================= Ratings, tags, notes ================= */
+.detail-extras { display: grid; gap: 12px; margin: 16px 0; }
+.extra-row { display: flex; align-items: flex-start; gap: 14px; }
+.extra-row > .small-label { min-width: 96px; padding-top: 3px; }
+.stars { color: var(--gold); letter-spacing: 2px; font-size: 14px; }
+.tag-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.tag-chip {
+  padding: 4px 10px;
+  color: #c9d5ea;
+  background: #1a2233;
+  border: 1px solid #2f3e58;
+  border-radius: 999px;
+  font-size: 10px;
+}
+.detail-notes { color: #c9d5ea; font-size: 12px; line-height: 1.7; white-space: pre-wrap; }
+.muted-text { color: #7f92ae; font-size: 11px; }

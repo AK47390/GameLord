@@ -13,8 +13,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     env:
-      # No code-signing certificate is configured, so skip signing discovery.
+      # Signing only happens when the repository secrets below are set.
+      # Without them the build is produced unsigned, and auto-discovery of certificates on the runner is off.
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -28,8 +31,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Run tests
+        run: npm test
+
       - name: Build Windows app
         run: npm run dist
+
+      - name: Report signing status
+        shell: pwsh
+        run: |
+          if ($env:CSC_LINK) { Write-Host "Code signing certificate provided: the app is signed." }
+          else { Write-Host "No code signing certificate (WIN_CSC_LINK secret not set): the app is unsigned." }
 
       - name: Package output as zip
         shell: pwsh
@@ -42,6 +54,7 @@ jobs:
         with:
           name: GameLord-windows-x64
           path: |
+            dist/*.exe
             dist/*.zip
           if-no-files-found: error
           retention-days: 14

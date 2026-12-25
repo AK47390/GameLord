@@ -35,5 +35,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   pickExecutable: () => ipcRenderer.invoke('pick-executable'),
   pickImage: () => ipcRenderer.invoke('pick-image'),
   getGamesFolder: () => ipcRenderer.invoke('get-games-folder'),
-  openGamesFolder: () => ipcRenderer.invoke('open-games-folder')
+  openGamesFolder: () => ipcRenderer.invoke('open-games-folder'),
+
+  // folder scan and backups
+  scanFolder: () => ipcRenderer.invoke('scan-folder'),
+  exportBackup: () => ipcRenderer.invoke('export-backup'),
+  importBackup: () => ipcRenderer.invoke('import-backup')
 });

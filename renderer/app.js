@@ -22,7 +22,7 @@ let headerTicking = false;
 
 const state = {
   route: routeFromHash(),
-  libraryQuery: '', libraryGenre: 'all', librarySource: 'all', librarySort: 'recent',
+  libraryQuery: '', libraryGenre: 'all', librarySource: 'all', librarySort: 'recent', libraryTag: 'all',
   layout: 'grid',
   chartDays: 7,        // 7, 30, or 0 for all time
   detailChartDays: 7
@@ -93,11 +93,12 @@ function lastPlayedLabel(game) {
   const d = new Date(`${key}T12:00:00`);
   return `Last played ${d.toLocaleDateString('en', { month: 'short', day: 'numeric' })}`;
 }
-function matchesFilters(game, query, genre, source) {
-  const text = `${game.title} ${game.genre} ${sourceLabel(game.source)} ${game.description}`.toLowerCase();
+function matchesFilters(game, query, genre, source, tag = 'all') {
+  const text = `${game.title} ${game.genre} ${sourceLabel(game.source)} ${game.description} ${game.notes} ${game.tags.join(' ')}`.toLowerCase();
   return (!query.trim() || text.includes(query.trim().toLowerCase())) &&
     (genre === 'all' || game.genre === genre) &&
-    (source === 'all' || game.source === source);
+    (source === 'all' || game.source === source) &&
+    (tag === 'all' || game.tags.includes(tag));
 }
 const isFavorite = (game) => Boolean(game.favorite);
 const favoriteGames = () => games.filter(isFavorite);
@@ -153,7 +154,7 @@ function artwork(theme, id, cls = 'cover-art') {
 
 /* Cover: the user's background image if set, otherwise the generated artwork. */
 function cover(game, id, cls = 'cover-art') {
-  if (game.backgroundDataUrl) return `<img class="${cls}" src="${esc(game.backgroundDataUrl)}" alt="">`;
+  if (game.thumbDataUrl) return `<img class="${cls}" src="${esc(game.thumbDataUrl)}" alt="">`;
   return artwork(game.theme, id, cls);
 }
 function pfpMarkup(game) {
@@ -165,9 +166,9 @@ function gameCard(game) {
   const fav = isFavorite(game);
   const id = esc(game.id);
   const title = esc(game.title);
-  const hasBg = Boolean(game.backgroundDataUrl);
+  const hasBg = Boolean(game.thumbDataUrl);
   // With a background, the card frame and the info area take their look from it.
-  const style = hasBg ? ` style="--bg-img:url('${game.backgroundDataUrl}')"` : '';
+  const style = hasBg ? ` style="--bg-img:url('${game.thumbDataUrl}')"` : '';
   return `<article class="game-card ${hasBg ? 'has-bg' : ''}" ${hasBg ? `data-palette-id="${id}"` : ''}${style}>
     <button type="button" class="cover-button" data-details="${id}" aria-label="Open ${title}">
       <div class="game-cover">
@@ -233,8 +234,8 @@ function extractPalette(img) {
 function applyCardPalettes() {
   document.querySelectorAll('[data-palette-id]').forEach((el) => {
     const game = games.find((g) => g.id === el.dataset.paletteId);
-    if (!game || !game.backgroundDataUrl) return;
-    const url = game.backgroundDataUrl;
+    if (!game || !game.thumbDataUrl) return;
+    const url = game.thumbDataUrl;
     const key = `${game.id}:${url.length}:${url.slice(-32)}`;
     const apply = (p) => {
       if (!p) return;
@@ -294,6 +295,7 @@ function sortedLibrary(list) {
   switch (state.librarySort) {
     case 'title': return list.sort((a, b) => a.title.localeCompare(b.title));
     case 'most': return list.sort((a, b) => totalSeconds(b) - totalSeconds(a) || byAdded(a, b));
+    case 'rating': return list.sort((a, b) => b.rating - a.rating || byAdded(a, b));
     case 'last': return list.sort((a, b) => lastPlayedKey(b).localeCompare(lastPlayedKey(a)) || byAdded(a, b));
     default: return list.sort(byAdded);
   }
@@ -301,7 +303,7 @@ function sortedLibrary(list) {
 
 function renderLibrary() {
   let list = games.filter((g) => state.route !== 'favorites' || isFavorite(g));
-  list = list.filter((g) => matchesFilters(g, state.libraryQuery, state.libraryGenre, state.librarySource));
+  list = list.filter((g) => matchesFilters(g, state.libraryQuery, state.libraryGenre, state.librarySource, state.libraryTag));
   sortedLibrary(list);
 
   $('libraryGames').classList.toggle('is-list', state.layout === 'list');
@@ -498,6 +500,7 @@ function renderRoute() {
     if (active) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
 
+  renderTagNav();
   if (state.route === 'home') renderHome();
   else if (state.route === 'playtime') renderPlaytime();
   else renderLibrary();
@@ -557,7 +560,7 @@ function renderGameDetail(id) {
   const hasExe = Boolean(game.installPath);
   const running = activeSession && activeSession.gameId === game.id;
   $('gameDetail').innerHTML = `
-    <div class="detail-cover">${cover(game, `detail-${game.id}`)}
+    <div class="detail-cover">${cover({ ...game, thumbDataUrl: game.backgroundDataUrl }, `detail-${game.id}`)}
       <button type="button" class="dialog-close" data-close="gameLayer" aria-label="Close game">${icon('close')}</button>
     </div>
     <div class="detail-content">
@@ -569,6 +572,7 @@ function renderGameDetail(id) {
       </div>
       <h2 id="detailTitle">${esc(game.title)}</h2>
       <p class="detail-description">${esc(game.description)}</p>
+      ${detailExtras(game)}
       <div class="detail-stats">
         <div><small>TOTAL PLAYTIME</small><strong data-game-total="${esc(game.id)}">${formatDuration(totalSeconds(game))}</strong></div>
         <div><small>SOURCE</small><strong>${sourceLabel(game.source)}</strong></div>
@@ -633,6 +637,10 @@ async function reload() {
   const setup = await api.getSetupState();
   if (!setup.configured) {
     openLayer('setupLayer');
+    $('setupWarning').hidden = !setup.missing;
+    $('setupWarning').textContent = setup.missing
+      ? 'The Game folder you used last time could not be found. It may have been moved or deleted. Choose its location again, or pick a new one.'
+      : '';
     games = [];
     activeSession = null;
     refreshViews();
@@ -781,6 +789,9 @@ function openEditor(mode, id = null) {
   $('editTheme').value = game ? game.theme : 'neon';
   $('editPath').value = game ? game.installPath : '';
   $('editDescription').value = game ? game.description : '';
+  $('editRating').value = String(game ? game.rating : 0);
+  $('editTags').value = game ? game.tags.join(', ') : '';
+  $('editNotes').value = game ? game.notes : '';
   editState.pfpPreview = game && game.pfpDataUrl ? game.pfpDataUrl : null;
   editState.bgPreview = game && game.backgroundDataUrl ? game.backgroundDataUrl : null;
   $('editName').setCustomValidity('');
@@ -836,7 +847,10 @@ async function submitEditor(event) {
     genre: $('editGenre').value,
     theme: $('editTheme').value,
     installPath: $('editPath').value.trim(),
-    description: $('editDescription').value.trim()
+    description: $('editDescription').value.trim(),
+    rating: Number($('editRating').value),
+    tags: parseTags($('editTags').value),
+    notes: $('editNotes').value.trim()
   };
   try {
     if (editState.mode === 'add') {
@@ -871,7 +885,7 @@ function setFullscreenIcon(on) {
 
 /* ---------- events ---------- */
 function resetLibraryFilters() {
-  state.libraryQuery = ''; state.libraryGenre = 'all'; state.librarySource = 'all'; state.librarySort = 'recent';
+  state.libraryQuery = ''; state.libraryGenre = 'all'; state.librarySource = 'all'; state.librarySort = 'recent'; state.libraryTag = 'all';
   $('librarySearch').value = ''; $('libraryGenre').value = 'all'; $('librarySource').value = 'all'; $('librarySort').value = 'recent';
   if (state.route === 'games' || state.route === 'favorites') renderLibrary();
 }
@@ -1050,4 +1064,147 @@ reload().then(() => {
   if (!location.hash) history.replaceState(null, '', '#home');
   state.route = routeFromHash();
   renderRoute();
+});
+
+
+/* ---------- ratings, tags, notes ---------- */
+function parseTags(text) {
+  return String(text).split(',').map((t) => t.trim()).filter(Boolean);
+}
+
+function detailExtras(game) {
+  const stars = game.rating
+    ? '★'.repeat(game.rating) + '☆'.repeat(5 - game.rating)
+    : 'Not rated';
+  const tags = game.tags.length
+    ? game.tags.map((t) => `<span class="tag-chip">${esc(t)}</span>`).join('')
+    : '<span class="muted-text">No tags</span>';
+  const notes = game.notes
+    ? `<p class="detail-notes">${esc(game.notes)}</p>`
+    : '<p class="muted-text">No notes yet.</p>';
+  return `<div class="detail-extras">
+    <div class="extra-row"><span class="small-label">YOUR RATING</span><span class="stars" aria-label="${game.rating} of 5 stars">${stars}</span></div>
+    <div class="extra-row"><span class="small-label">TAGS</span><div class="tag-list">${tags}</div></div>
+    <div class="extra-row"><span class="small-label">NOTES</span>${notes}</div>
+  </div>`;
+}
+
+/* Tags double as collections: each one gets a sidebar entry with a count. */
+function renderTagNav() {
+  const counts = new Map();
+  games.forEach((g) => g.tags.forEach((t) => counts.set(t, (counts.get(t) || 0) + 1)));
+  $('tagSection').hidden = counts.size === 0;
+  $('tagNav').innerHTML = [...counts.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([tag, n]) => `<button type="button" class="nav-item ${state.libraryTag === tag && state.route === 'games' ? 'active' : ''}" data-tag="${esc(tag)}"><span class="category-dot violet-dot"></span> ${esc(tag)} <span class="nav-count">${n}</span></button>`)
+    .join('');
+}
+
+document.addEventListener('click', (event) => {
+  const el = event.target.closest('[data-tag]');
+  if (!el) return;
+  resetLibraryFilters();
+  state.libraryTag = el.dataset.tag;
+  navigate('games');
+});
+
+/* ---------- folder scan: review, then approve ---------- */
+let scanCandidates = [];
+
+function updateScanCount() {
+  const n = scanCandidates.filter((c) => c.selected && c.title.trim()).length;
+  $('scanAdd').textContent = `Add ${n} selected`;
+  $('scanAdd').disabled = n === 0;
+}
+
+function renderScanList() {
+  const list = $('scanList');
+  if (!scanCandidates.length) {
+    list.innerHTML = '<p class="counter-note">No game executables were found in this folder.</p>';
+  } else {
+    list.innerHTML = scanCandidates.map((c) => `<div class="scan-row" data-idx="${c.id}">
+      <input type="checkbox" ${c.selected ? 'checked' : ''} aria-label="Add ${esc(c.title)}">
+      <div class="scan-main">
+        <input class="scan-title" value="${esc(c.title)}" maxlength="80" aria-label="Game name">
+        <p class="scan-path">${esc(c.path)}</p>
+      </div>
+      <select aria-label="Genre">${['RPG', 'Action', 'Adventure', 'Strategy', 'Racing', 'Visual Novel']
+        .map((g) => `<option ${g === c.genre ? 'selected' : ''}>${g}</option>`).join('')}</select>
+    </div>`).join('');
+  }
+  updateScanCount();
+}
+
+function scanItemFor(el) {
+  const row = el.closest('[data-idx]');
+  return row ? scanCandidates.find((c) => c.id === Number(row.dataset.idx)) : null;
+}
+
+$('scanList').addEventListener('change', (e) => {
+  const c = scanItemFor(e.target);
+  if (!c) return;
+  if (e.target.type === 'checkbox') c.selected = e.target.checked;
+  if (e.target.tagName === 'SELECT') c.genre = e.target.value;
+  updateScanCount();
+});
+$('scanList').addEventListener('input', (e) => {
+  if (!e.target.classList.contains('scan-title')) return;
+  const c = scanItemFor(e.target);
+  if (c) c.title = e.target.value;
+  updateScanCount();
+});
+
+async function startScan() {
+  try {
+    const result = await api.scanFolder();
+    if (result.cancelled) return;
+    scanCandidates = result.candidates.map((c, i) => ({ ...c, id: i, selected: true, genre: 'Adventure' }));
+    $('scanFolderLabel').textContent = result.folder;
+    renderScanList();
+    openLayer('scanLayer');
+  } catch (err) {
+    showToast(String(err && err.message ? err.message : err), true);
+  }
+}
+
+async function addScanned() {
+  const chosen = scanCandidates.filter((c) => c.selected && c.title.trim());
+  let added = 0;
+  for (const c of chosen) {
+    try {
+      await api.addGame({ title: c.title.trim(), genre: c.genre, theme: 'neon', installPath: c.path, description: '' });
+      added += 1;
+    } catch (err) {
+      showToast(String(err && err.message ? err.message : err), true);
+    }
+  }
+  closeLayer('scanLayer');
+  games = await api.getGames();
+  navigate('games');
+  showToast(`${added} ${added === 1 ? 'game' : 'games'} added from the scan`);
+}
+
+$('scanFolder').addEventListener('click', startScan);
+$('scanAdd').addEventListener('click', addScanned);
+$('scanCancel').addEventListener('click', () => closeLayer('scanLayer'));
+
+/* ---------- backups ---------- */
+$('exportBackup').addEventListener('click', async () => {
+  try {
+    const r = await api.exportBackup();
+    if (!r.cancelled) showToast(`Backup saved to ${r.path}`);
+  } catch (err) {
+    showToast(String(err && err.message ? err.message : err), true);
+  }
+});
+$('importBackup').addEventListener('click', async () => {
+  try {
+    const r = await api.importBackup();
+    if (r.cancelled) return;
+    games = await api.getGames();
+    refreshViews();
+    showToast(`${r.imported} ${r.imported === 1 ? 'game' : 'games'} imported`);
+  } catch (err) {
+    showToast(String(err && err.message ? err.message : err), true);
+  }
 });
