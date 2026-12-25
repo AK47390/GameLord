@@ -276,6 +276,11 @@ function loadGamesFromDisk() {
     lib.games.push(game);
     // Older builds named folders by id. Bring them in line with the title.
     renameFolderForTitle(game);
+    // Games saved before thumbnails existed get one now, so their card background and frame still show.
+    if (game.background && !game.thumb) {
+      game.thumb = makeThumb(path.join(gameDir(game), game.background), gameDir(game));
+      if (game.thumb) saveGame(game);
+    }
   }
 }
 

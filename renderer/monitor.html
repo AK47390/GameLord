@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: file:">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Game Lord - Process monitor</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="monitor-body">
+  <main class="monitor" aria-labelledby="monTitle">
+    <header class="mon-head">
+      <div>
+        <span class="eyebrow">PROCESS MONITOR</span>
+        <h1 id="monTitle">Waiting for a session</h1>
+        <p class="mon-folder" id="monFolder"></p>
+      </div>
+      <span class="quest-badge idle" id="monPhase">Idle</span>
+    </header>
+
+    <dl class="mon-stats">
+      <div><dt>Elapsed</dt><dd id="monElapsed">00:00:00</dd></div>
+      <div><dt>Save points</dt><dd id="monSaves">0</dd></div>
+      <div><dt>Last poll</dt><dd id="monPoll">-</dd></div>
+      <div><dt>Launched program</dt><dd id="monLaunched">-</dd></div>
+    </dl>
+
+    <section class="mon-section" aria-labelledby="monProcTitle">
+      <h2 id="monProcTitle">Processes in the game folder</h2>
+      <div class="mon-table-wrap">
+        <table class="mon-table">
+          <thead><tr><th scope="col">Process</th><th scope="col">PID</th><th scope="col">CPU</th><th scope="col">Memory</th><th scope="col">Role</th></tr></thead>
+          <tbody id="monProcesses"><tr><td colspan="5" class="mon-empty">No processes yet.</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="mon-section" aria-labelledby="monLogTitle">
+      <h2 id="monLogTitle">Event log</h2>
+      <ol class="mon-log" id="monEvents" aria-live="polite"><li class="mon-empty">Nothing yet.</li></ol>
+    </section>
+
+    <footer class="mon-foot" id="monFoot">Reads the process list from Windows every few seconds. Only processes running from the game's folder are listed.</footer>
+  </main>
+  <script src="monitor.js"></script>
+</body>
+</html>

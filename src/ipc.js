@@ -170,6 +170,8 @@ function registerIpc() {
   // ----- launching -----
   ipcMain.handle('launch-game', (_e, id) => playtime.launch(byId(id)));
   ipcMain.handle('get-active-session', () => playtime.getActiveSession());
+  ipcMain.handle('get-monitor-snapshot', () => playtime.monitorSnapshot());
+  ipcMain.handle('open-monitor', () => { win.openMonitor(); return true; });
 
   // ----- scan -----
   ipcMain.handle('scan-folder', async () => {

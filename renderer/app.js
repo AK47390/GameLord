@@ -43,12 +43,16 @@ function dayOffset(offset) {
   return d;
 }
 function sourceLabel(source) { return source === 'built-in' ? 'Built-in' : 'Imported'; }
+/** Every duration shows its seconds: 1h 04m 09s, 4m 09s, 9s. */
 function formatDuration(seconds) {
   const total = Math.max(0, Math.floor(seconds));
-  if (total < 60) return total ? `${total}s` : '0m';
   const hours = Math.floor(total / 3600);
   const minutes = Math.floor((total % 3600) / 60);
-  return hours ? `${hours}h${minutes ? ` ${minutes}m` : ''}` : `${minutes}m`;
+  const secs = total % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  if (hours) return `${hours}h ${pad(minutes)}m ${pad(secs)}s`;
+  if (minutes) return `${minutes}m ${pad(secs)}s`;
+  return `${secs}s`;
 }
 function formatTimer(ms) {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -178,12 +182,14 @@ function pfpMarkup(game) {
 }
 
 /* ---------- cards ---------- */
-function gameCard(game) {
+function gameCard(game, index = 0) {
   const fav = Boolean(game.favorite);
   const id = esc(game.id);
   const title = esc(game.title);
   const hasBg = Boolean(game.thumbDataUrl);
-  const style = hasBg ? ` style="--bg-img:url('${game.thumbDataUrl}')"` : '';
+  const known = hasBg ? paletteCache.get(paletteKey(game)) : null;
+  const palette = known ? `--c1:${known[0]};--c2:${known[1]};--c3:${known[2]};` : '';
+  const style = ` style="--i:${Math.min(index, 12)};${palette}${hasBg ? `--bg-img:url('${game.thumbDataUrl}')` : ''}"`;
   return `<article class="game-card ${hasBg ? 'has-bg' : ''}" ${hasBg ? `data-palette-id="${id}"` : ''}${style}>
     <button type="button" class="cover-button" data-details="${id}" aria-label="Open ${title}">
       <div class="game-cover">
@@ -244,12 +250,14 @@ function extractPalette(img) {
   return picked.map((p) => `rgb(${p.color.map(Math.round).join(',')})`);
 }
 
+const paletteKey = (game) => `${game.id}:${game.thumbDataUrl.length}:${game.thumbDataUrl.slice(-32)}`;
+
 function applyCardPalettes() {
   document.querySelectorAll('[data-palette-id]').forEach((el) => {
     const game = games.find((g) => g.id === el.dataset.paletteId);
     if (!game || !game.thumbDataUrl) return;
     const url = game.thumbDataUrl;
-    const key = `${game.id}:${url.length}:${url.slice(-32)}`;
+    const key = paletteKey(game);
     const apply = (p) => {
       if (!p) return;
       el.style.setProperty('--c1', p[0]);
@@ -318,13 +326,33 @@ function sortedLibrary(list) {
   }
 }
 
+let gridSwap = false;   // set by a genre change, so the grid animates once
+let gridSwapTimer = null;
+
+/** Every genre change goes through here, whether it comes from the sidebar or the dropdown. */
+function setGenre(genre) {
+  state.libraryGenre = genre;
+  $('libraryGenre').value = genre;
+  gridSwap = true;
+  renderLibrary();
+}
+
 function renderLibrary() {
   let list = visibleGames().filter((g) => state.route !== 'favorites' || g.favorite);
   list = list.filter((g) => matchesFilters(g, state.libraryQuery, state.libraryGenre, state.librarySource, state.libraryTag));
   sortedLibrary(list);
 
-  $('libraryGames').classList.toggle('is-list', state.layout === 'list');
-  $('libraryGames').innerHTML = list.map(gameCard).join('');
+  const grid = $('libraryGames');
+  grid.classList.toggle('is-list', state.layout === 'list');
+  grid.innerHTML = list.map((g, i) => gameCard(g, i)).join('');
+  if (gridSwap) {
+    gridSwap = false;
+    grid.classList.remove('grid-swap');
+    void grid.offsetWidth; // restart the animation
+    grid.classList.add('grid-swap');
+    clearTimeout(gridSwapTimer);
+    gridSwapTimer = setTimeout(() => grid.classList.remove('grid-swap'), 900);
+  }
   applyCardPalettes();
   $('libraryResultCount').textContent = `${list.length} ${list.length === 1 ? 'game' : 'games'}`;
   $('libraryEmpty').hidden = list.length > 0;
@@ -479,6 +507,7 @@ function renderQuestLog() {
         <div class="quest-game">${esc(game ? game.title : '')}</div>
         <p class="quest-next">${status}</p>
         <ol class="waymarks" aria-label="Save points this session">${waymarks}</ol>
+        <button type="button" class="secondary-button quest-monitor" data-open-monitor>${icon('list')} Open process monitor</button>
       </div>
     </div>`;
 }
@@ -915,6 +944,7 @@ async function submitPin(event) {
     }
     const purpose = pinPurpose;
     closeLayer('pinLayer');
+    lastActivity = Date.now();
     if (purpose === 'vault') {
       state.vaultUnlocked = true;
       navigate('vault');
@@ -929,14 +959,34 @@ async function submitPin(event) {
   }
 }
 
-function lockEverything() {
+function lockEverything(message = 'Vault and hidden games are locked') {
   const wasLocked = !state.vaultUnlocked && !state.statsUnlocked;
   state.vaultUnlocked = false;
   state.statsUnlocked = false;
   if (state.route === 'vault') navigate('home');
   else refreshViews();
-  if (!wasLocked) showToast('Vault and hidden games are locked');
+  if (!wasLocked) showToast(message);
 }
+
+/* ---------- auto-lock: the Vault locks after a few minutes without use, unless a session is recording ---------- */
+const AUTO_LOCK_KEY = 'vaultAutoLockMinutes';
+const AUTO_LOCK_CHOICES = [3, 4, 5];
+const autoLockMinutes = () => {
+  const saved = Number(localStorage.getItem(AUTO_LOCK_KEY));
+  return AUTO_LOCK_CHOICES.includes(saved) ? saved : 3;
+};
+let lastActivity = Date.now();
+['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'].forEach((type) =>
+  document.addEventListener(type, () => { lastActivity = Date.now(); }, { capture: true, passive: true }));
+
+setInterval(() => {
+  if (!state.vaultUnlocked && !state.statsUnlocked) return;
+  if (activeSession) { lastActivity = Date.now(); return; } // recording: never lock, the clock restarts when it ends
+  const minutes = autoLockMinutes();
+  if (Date.now() - lastActivity >= minutes * 60000) {
+    lockEverything(`Locked after ${minutes} minutes without activity`);
+  }
+}, 5000);
 
 /* ---------- add / edit window ---------- */
 const editState = {
@@ -1249,6 +1299,7 @@ document.addEventListener('click', (event) => {
     renderChart('detailChart', { days: state.detailChartDays, gameId: currentGameId });
     return;
   }
+  if ((el = event.target.closest('[data-open-monitor]'))) { api.openMonitor(); return; }
   if ((el = event.target.closest('[data-adjust]'))) {
     editState.adjust = el.dataset.adjust;
     syncAdjustPanel();
@@ -1269,9 +1320,8 @@ document.querySelectorAll('.layer').forEach((layer) => {
 document.querySelectorAll('[data-route]').forEach((b) => b.addEventListener('click', () => navigate(b.dataset.route)));
 document.querySelectorAll('[data-collection]').forEach((b) => b.addEventListener('click', () => {
   resetLibraryFilters();
-  state.libraryGenre = b.dataset.collection;
-  $('libraryGenre').value = state.libraryGenre;
   navigate('games');
+  setGenre(b.dataset.collection);
 }));
 document.querySelectorAll('[data-layout]').forEach((b) => b.addEventListener('click', () => {
   state.layout = b.dataset.layout;
@@ -1279,7 +1329,7 @@ document.querySelectorAll('[data-layout]').forEach((b) => b.addEventListener('cl
 }));
 
 $('librarySearch').addEventListener('input', (e) => { state.libraryQuery = e.target.value; renderLibrary(); });
-$('libraryGenre').addEventListener('change', (e) => { state.libraryGenre = e.target.value; renderLibrary(); });
+$('libraryGenre').addEventListener('change', (e) => setGenre(e.target.value));
 $('librarySource').addEventListener('change', (e) => { state.librarySource = e.target.value; renderLibrary(); });
 $('librarySort').addEventListener('change', (e) => { state.librarySort = e.target.value; renderLibrary(); });
 $('resetLibraryFilters').addEventListener('click', resetLibraryFilters);
@@ -1348,6 +1398,12 @@ $('changeFolder').addEventListener('click', async () => {
 $('lockVault').addEventListener('click', () => {
   closeLayer('settingsLayer');
   lockEverything();
+});
+$('autoLockMinutes').value = String(autoLockMinutes());
+$('autoLockMinutes').addEventListener('change', (e) => {
+  localStorage.setItem(AUTO_LOCK_KEY, e.target.value);
+  lastActivity = Date.now();
+  showToast(`The Vault locks after ${autoLockMinutes()} minutes without activity`);
 });
 $('scanFolder').addEventListener('click', async () => {
   closeLayer('settingsLayer');
@@ -1451,6 +1507,7 @@ window.addEventListener('hashchange', () => {
 api.onPlaytimeUpdated(async ({ seconds }) => {
   // A tracked game has closed: take its final totals from the Game folder.
   activeSession = null;
+  lastActivity = Date.now();
   games = await api.getGames();
   refreshViews();
   showToast(`Quest complete: ${formatDuration(seconds)} recorded`);

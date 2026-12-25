@@ -112,6 +112,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 
 .nav-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 11px;
@@ -125,7 +126,19 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   text-align: left;
   font-size: 12px;
   font-weight: 600;
-  transition: background .2s, color .2s;
+  transition: background .25s ease, color .25s ease, border-color .25s ease;
+}
+.nav-item::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 22%;
+  bottom: 22%;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--blue);
+  transform: scaleY(0);
+  transition: transform .3s cubic-bezier(.2,.7,.2,1);
 }
 
 .nav-item .icon { width: 18px; height: 18px; }
@@ -135,8 +148,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   color: #e2edff;
   background: linear-gradient(90deg, #182c49, #131d2c);
   border-color: #2a4b75;
-  box-shadow: inset 3px 0 var(--blue);
 }
+.nav-item.active::before { transform: scaleY(1); }
 
 .nav-item.active > .icon { color: #82b4ff; }
 
@@ -1699,9 +1712,8 @@ body.closing { opacity: 0; }
   position: relative;
   width: 230px;
   height: 230px;
-  object-fit: contain;
-  filter: drop-shadow(0 0 28px #e7bb6977);
-  animation: crown-in 2.2s cubic-bezier(.2,.7,.2,1) .2s both, crown-float 5s ease-in-out 2.4s infinite;
+  overflow: visible;
+  filter: drop-shadow(0 0 22px #e7bb6977);
 }
 .intro-title {
   position: relative;
@@ -1710,7 +1722,7 @@ body.closing { opacity: 0; }
   font-weight: 800;
   letter-spacing: 14px;
   opacity: 0;
-  animation: fade-up 1.4s ease 2.4s forwards;
+  animation: fade-up 1.2s ease 3.5s forwards;
 }
 .intro-sub {
   position: relative;
@@ -1718,7 +1730,7 @@ body.closing { opacity: 0; }
   font-size: 13px;
   letter-spacing: 2px;
   opacity: 0;
-  animation: fade-up 1.4s ease 3.2s forwards;
+  animation: fade-up 1.2s ease 4.2s forwards;
 }
 .intro-bar {
   position: relative;
@@ -1737,14 +1749,6 @@ body.closing { opacity: 0; }
   background: linear-gradient(90deg, transparent, var(--gold), transparent);
   transform: translateX(-100%);
   animation: sweep 8s linear forwards;
-}
-@keyframes crown-in {
-  from { opacity: 0; transform: translateY(24px) scale(.82) rotate(-4deg); filter: blur(10px); }
-  to { opacity: 1; transform: none; filter: drop-shadow(0 0 28px #e7bb6977); }
-}
-@keyframes crown-float {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-8px); }
 }
 @keyframes fade-up {
   from { opacity: 0; transform: translateY(8px); }
@@ -1792,4 +1796,46 @@ body.closing { opacity: 0; }
     transition-duration: .01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* ================= Genre switching: one animation for every change ================= */
+.grid-swap .game-card {
+  animation: card-in .38s cubic-bezier(.2,.7,.2,1) backwards;
+  animation-delay: calc(var(--i, 0) * 22ms);
+}
+@keyframes card-in {
+  from { opacity: 0; transform: translateY(12px) scale(.98); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ================= Settings rows and the quest log's monitor button ================= */
+.settings-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 4px 0 12px; }
+.settings-row label { color: #cad5e6; font-size: 12px; }
+.quest-monitor { margin-top: 16px; }
+
+/* ================= Process monitor window ================= */
+.monitor-body { margin: 0; overflow: auto; background: #0b0e14; }
+.monitor { display: grid; gap: 18px; padding: 22px 24px 18px; color: var(--text); }
+.mon-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.mon-head h1 { margin-top: 4px; font-size: 20px; }
+.mon-folder { margin-top: 6px; color: var(--muted); font-size: 11px; word-break: break-all; }
+.mon-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 0; }
+.mon-stats div { padding: 11px 12px; background: var(--panel); border: 1px solid #243047; border-radius: 10px; }
+.mon-stats dt { color: var(--muted); font-size: 9px; letter-spacing: 1.2px; text-transform: uppercase; }
+.mon-stats dd { margin: 6px 0 0; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; word-break: break-word; }
+.mon-section h2 { margin-bottom: 8px; color: var(--gold); font-size: 11px; letter-spacing: 1.4px; text-transform: uppercase; }
+.mon-table-wrap { max-height: 240px; overflow: auto; border: 1px solid #243047; border-radius: 10px; }
+.mon-table { width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
+.mon-table th, .mon-table td { padding: 7px 10px; text-align: left; border-bottom: 1px solid #1d2638; }
+.mon-table th { position: sticky; top: 0; color: var(--muted); background: #0d131d; font-size: 9px; letter-spacing: 1px; text-transform: uppercase; }
+.mon-table td.mon-name { color: #e2edff; font-family: Consolas, monospace; }
+.mon-table .mon-empty, .mon-log .mon-empty { color: var(--muted); }
+.mon-log { display: grid; gap: 4px; max-height: 220px; overflow: auto; margin: 0; padding: 0; list-style: none; }
+.mon-log li { display: grid; grid-template-columns: 84px 1fr; gap: 10px; padding: 6px 10px; font-size: 11px; background: #0d131d; border-radius: 7px; }
+.mon-log time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.mon-foot { color: var(--muted); font-size: 10px; line-height: 1.5; }
+
+@media (prefers-reduced-motion: reduce) {
+  .grid-swap .game-card { animation: none; }
+  .quest-badge.following { animation: none; }
 }

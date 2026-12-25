@@ -4,6 +4,7 @@ const path = require('path');
 const { BrowserWindow } = require('electron');
 
 let mainWindow = null;
+let monitorWindow = null;
 let allowClose = false;
 const FORCE_CLOSE_MS = 2500; // the renderer's fade-out takes about 240 ms
 
@@ -14,6 +15,46 @@ function sendToRenderer(channel, payload) {
 }
 
 function windowFrom(event) { return BrowserWindow.fromWebContents(event.sender); }
+
+function monitorIsOpen() { return Boolean(monitorWindow && !monitorWindow.isDestroyed()); }
+
+/** The process monitor: a small second window that shows the tracked session live. */
+function openMonitor() {
+  if (monitorIsOpen()) {
+    if (monitorWindow.isMinimized()) monitorWindow.restore();
+    monitorWindow.show();
+    monitorWindow.focus();
+    return;
+  }
+  monitorWindow = new BrowserWindow({
+    width: 620,
+    height: 700,
+    minWidth: 460,
+    minHeight: 420,
+    show: false,
+    backgroundColor: '#0b0e14',
+    title: 'Game Lord - Process monitor',
+    icon: path.join(__dirname, '..', 'assets', 'icon.png'),
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'monitor-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false
+    }
+  });
+  monitorWindow.once('ready-to-show', () => monitorWindow && monitorWindow.show());
+  monitorWindow.on('closed', () => { monitorWindow = null; });
+  monitorWindow.loadFile(path.join(__dirname, '..', 'renderer', 'monitor.html'));
+}
+
+function closeMonitor() {
+  if (monitorIsOpen()) monitorWindow.close();
+}
+
+function sendToMonitor(channel, payload) {
+  if (monitorIsOpen()) monitorWindow.webContents.send(channel, payload);
+}
 
 /** Let the renderer finish its fade-out, then really close. */
 function confirmClose() {
@@ -57,4 +98,4 @@ function createWindow() {
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 }
 
-module.exports = { createWindow, getWindow, sendToRenderer, windowFrom, confirmClose };
+module.exports = { createWindow, getWindow, sendToRenderer, windowFrom, confirmClose, openMonitor, closeMonitor, sendToMonitor };

@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onPlaytimeUpdated: on('playtime-updated'),
   onPlaytimeSaved: on('playtime-saved'),
   onPlaytimePhase: on('playtime-phase'),
+  openMonitor: () => ipcRenderer.invoke('open-monitor'),
 
   // pickers and folders
   pickExecutable: () => ipcRenderer.invoke('pick-executable'),

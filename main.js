@@ -13,10 +13,16 @@ const library = require('./src/library');
 const playtime = require('./src/playtime');
 const { readConfig } = require('./src/config');
 const { registerIpc } = require('./src/ipc');
-const { createWindow, sendToRenderer } = require('./src/window');
+const { createWindow, sendToRenderer, openMonitor, closeMonitor, sendToMonitor } = require('./src/window');
 const fs = require('fs');
 
-playtime.setNotifier(sendToRenderer);
+// Playtime events go to the renderer, and the process monitor window opens and closes with a session.
+playtime.setNotifier((channel, payload) => {
+  if (channel === 'playtime-started') openMonitor();
+  else if (channel === 'playtime-updated') closeMonitor();
+  else if (channel === 'playtime-monitor') { sendToMonitor(channel, payload); return; }
+  sendToRenderer(channel, payload);
+});
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null); // no File / Edit / View menu

@@ -1,40 +1,106 @@
 'use strict';
 
-// Launching games and recording how long they run.
+// Launching games, following launchers, and recording how long they run.
+//
+// How a session is tracked:
+//  - The program the user started is the "launched program" (for a launcher this is the launcher).
+//  - While the session is open, Windows is polled every few seconds for processes that run from
+//    the game's folder (the folder that holds the chosen executable). Those are the game.
+//  - A launcher often exits before the game starts, so after a quick exit the session stays open
+//    ("Following launcher") until a game process appears. It ends once the game has been gone for
+//    a while, or if no game appears within the hand-off wait.
+//  - Only time while something is running is recorded.
+
 const path = require('path');
 const fs = require('fs');
 const { spawn, execFile } = require('child_process');
 const { dateKey, saveGame, byId } = require('./library');
 
 const CHECKPOINT_MS = 60 * 1000;      // save progress this often while a game runs
-const QUICK_EXIT_MS = 30 * 1000;      // an exit sooner than this may be a launcher handing off
-const WATCH_POLL_MS = 5 * 1000;       // how often to check for the real game process
-const WATCH_GIVE_UP_MS = 90 * 1000;   // if the game never appears, stop waiting
+const POLL_MS = 5 * 1000;             // how often Windows is asked for the process list
+const QUICK_EXIT_MS = 60 * 1000;      // an exit sooner than this may be a launcher handing off
+const HANDOFF_WAIT_MS = 3 * 60 * 1000; // after a hand-off, how long to wait for the game to appear
+const GRACE_MS = 20 * 1000;           // the game must be gone this long before the session ends
+const MAX_EVENTS = 60;
+const MAX_PROCESSES = 30;
 
-let activeLaunch = null;   // { id, start, savedUntil, timer, watch, exeName, phase, checkpoints }
+let activeLaunch = null;
 let notify = () => {};
+let lister = listWindowsProcesses;
 
 function setNotifier(fn) { notify = fn; }
+/** Replaces the process listing. Used by the tests. */
+function setProcessLister(fn) { lister = fn; }
 
-/**
- * phase: 'running'   the game process is up (or the game was started directly)
- *        'following' the launcher handed off and exited; the game is still being looked for
- */
-function getActiveSession() {
-  if (!activeLaunch) return null;
+/* ---------- process listing (Windows) ---------- */
+
+function normalizeProcess(row) {
+  if (!row || !Number.isFinite(Number(row.ProcessId))) return null;
   return {
-    gameId: activeLaunch.id,
-    startedAt: activeLaunch.start,
-    phase: activeLaunch.phase,
-    exeName: activeLaunch.exeName,
-    checkpoints: activeLaunch.checkpoints.slice()
+    pid: Number(row.ProcessId),
+    name: String(row.Name || ''),
+    path: String(row.ExecutablePath || ''),
+    memMB: Math.round(((Number(row.WorkingSetSize) || 0) / 1048576) * 10) / 10,
+    cpuTicks: (Number(row.KernelModeTime) || 0) + (Number(row.UserModeTime) || 0) // 100 ns units
   };
 }
 
-function setPhase(launch, phase) {
-  if (launch.phase === phase) return;
-  launch.phase = phase;
-  notify('playtime-phase', { gameId: launch.id, phase, exeName: launch.exeName });
+/** Calls back with every process: { pid, name, path, memMB, cpuTicks }. */
+function listWindowsProcesses(callback) {
+  if (process.platform !== 'win32') return callback(new Error('Process listing needs Windows.'), []);
+  const script = 'Get-CimInstance Win32_Process | Select-Object ProcessId,Name,ExecutablePath,WorkingSetSize,KernelModeTime,UserModeTime | ConvertTo-Json -Compress';
+  execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
+    { windowsHide: true, timeout: 15000, maxBuffer: 32 * 1024 * 1024 }, (err, stdout) => {
+      if (err) return callback(err, []);
+      let rows;
+      try {
+        rows = JSON.parse(String(stdout).trim() || '[]');
+      } catch {
+        return callback(new Error('Could not read the process list.'), []);
+      }
+      if (!Array.isArray(rows)) rows = [rows];
+      callback(null, rows.map(normalizeProcess).filter(Boolean));
+    });
+}
+
+/* ---------- pure helpers (tested) ---------- */
+
+/** True when a file path is inside the folder `dir` (Windows paths, case-insensitive). */
+function isUnder(filePath, dir) {
+  if (!filePath || !dir) return false;
+  const file = filePath.toLowerCase();
+  const folder = dir.toLowerCase().replace(/[\\/]+$/, '');
+  return file.startsWith(`${folder}\\`) || file.startsWith(`${folder}/`);
+}
+
+/** CPU share of one process between two samples, in percent of one core. */
+function cpuPercent(prevTicks, nowTicks, ms) {
+  if (prevTicks === undefined || prevTicks === null || ms <= 0) return 0;
+  const seconds = Math.max(0, nowTicks - prevTicks) / 1e7;
+  return Math.round((seconds / (ms / 1000)) * 1000) / 10;
+}
+
+/**
+ * Decides the session state after one poll. Pure, so the launcher cases can be tested.
+ * s: { childAlive, quick, seen, lastSeen, exitedAt }
+ *   quick  the launched program exited within QUICK_EXIT_MS of starting (a launcher hand-off is likely)
+ *   seen   a game process has been found at some point in this session
+ * Returns { phase, seen, lastSeen, finish }.
+ */
+function nextState(s, now, gameRunning) {
+  if (s.childAlive) {
+    return { phase: 'running', seen: s.seen || gameRunning, lastSeen: gameRunning ? now : s.lastSeen, finish: false };
+  }
+  if (gameRunning) {
+    return { phase: 'running', seen: true, lastSeen: now, finish: false };
+  }
+  if (!s.seen) {
+    // The launched program has gone and no game is running yet.
+    const waited = now - s.exitedAt;
+    return { phase: 'following', seen: false, lastSeen: s.lastSeen, finish: !s.quick || waited > HANDOFF_WAIT_MS };
+  }
+  // The game was running and is now gone.
+  return { phase: 'following', seen: true, lastSeen: s.lastSeen, finish: now - s.lastSeen > GRACE_MS };
 }
 
 /** Add time segments to a game's daily history, splitting sessions at midnight. */
@@ -60,60 +126,135 @@ function recordSession(game, segments) {
   return added;
 }
 
-/** Save time since the last checkpoint. */
+/* ---------- session state ---------- */
+
+function getActiveSession() {
+  if (!activeLaunch) return null;
+  return {
+    gameId: activeLaunch.id,
+    startedAt: activeLaunch.start,
+    phase: activeLaunch.phase,
+    exeName: activeLaunch.exeName,
+    checkpoints: activeLaunch.checkpoints.slice()
+  };
+}
+
+function addEvent(text) {
+  if (!activeLaunch) return;
+  activeLaunch.events.push({ at: Date.now(), text });
+  if (activeLaunch.events.length > MAX_EVENTS) activeLaunch.events.shift();
+}
+
+function setPhase(launch, phase) {
+  if (launch.phase === phase) return;
+  launch.phase = phase;
+  addEvent(phase === 'following' ? 'Following the launcher: waiting for the game process' : 'Recording: game process running');
+  notify('playtime-phase', { gameId: launch.id, phase, exeName: launch.exeName });
+}
+
+/** What the monitor window shows. Every value comes from the process list or the session. */
+function monitorSnapshot() {
+  if (!activeLaunch) return null;
+  const l = activeLaunch;
+  const game = byId(l.id);
+  const now = Date.now();
+  return {
+    gameId: l.id,
+    title: game ? game.title : '',
+    phase: l.phase,
+    exeName: l.exeName || '',
+    folder: l.dir,
+    startedAt: l.start,
+    elapsedSeconds: Math.floor((now - l.start) / 1000),
+    launchedAlive: l.childAlive,
+    lastPoll: l.lastPoll,
+    pollEverySeconds: POLL_MS / 1000,
+    checkpoints: l.checkpoints.slice(-20),
+    processes: l.processes,
+    events: l.events.slice().reverse()
+  };
+}
+
+/* ---------- checkpoints and ending ---------- */
+
+/** Save time up to the last moment something was running. */
 function checkpoint() {
   if (!activeLaunch) return;
   const now = Date.now();
+  if (activeLaunch.childAlive) activeLaunch.lastActive = now;
+  const end = Math.min(now, activeLaunch.lastActive);
+  if (end <= activeLaunch.savedUntil) return;
   const game = byId(activeLaunch.id);
-  if (game && now > activeLaunch.savedUntil) {
-    recordSession(game, [{ start: activeLaunch.savedUntil, end: now }]);
-    activeLaunch.checkpoints.push(now);
-  }
-  activeLaunch.savedUntil = now;
+  if (game) recordSession(game, [{ start: activeLaunch.savedUntil, end }]);
+  activeLaunch.checkpoints.push(end);
+  activeLaunch.savedUntil = end;
 }
 
-function finish() {
+function finish(reason) {
   if (!activeLaunch) return;
-  clearInterval(activeLaunch.timer);
-  clearInterval(activeLaunch.watch);
-  const { id, start } = activeLaunch;
+  const l = activeLaunch;
+  clearInterval(l.timer);
+  clearInterval(l.poll);
   checkpoint();
-  const seconds = Math.max(0, Math.round((Date.now() - start) / 1000));
+  const seconds = Math.max(0, Math.round((l.savedUntil - l.start) / 1000));
+  addEvent(`Session ended: ${reason}`);
   activeLaunch = null;
-  notify('playtime-updated', { gameId: id, seconds });
+  notify('playtime-updated', { gameId: l.id, seconds });
 }
 
-/** True when a process with this image name is running. Windows only. */
-function isProcessRunning(exeName, callback) {
-  if (process.platform !== 'win32') return callback(false);
-  execFile('tasklist', ['/FI', `IMAGENAME eq ${exeName}`, '/NH'], { windowsHide: true }, (err, stdout) => {
-    callback(!err && String(stdout).toLowerCase().includes(exeName.toLowerCase()));
+/* ---------- polling ---------- */
+
+function tick() {
+  const launch = activeLaunch;
+  if (!launch || launch.polling) return;
+  launch.polling = true;
+  lister((err, procs) => {
+    launch.polling = false;
+    if (activeLaunch !== launch) return;
+    const now = Date.now();
+    if (err && !launch.listingFailed) {
+      launch.listingFailed = true;
+      addEvent(`Could not read the process list: ${err.message}`);
+    }
+    const exeLower = (launch.exeName || '').toLowerCase();
+    const under = (err ? [] : procs).filter((p) => isUnder(p.path, launch.dir));
+    const gameProcs = under.filter((p) => p.name.toLowerCase() !== exeLower);
+    const gameRunning = gameProcs.length > 0;
+
+    const prev = launch.prevTicks || new Map();
+    const elapsed = now - (launch.prevAt || now);
+    launch.processes = under
+      .map((p) => ({
+        pid: p.pid,
+        name: p.name,
+        path: p.path,
+        memMB: p.memMB,
+        cpuPct: cpuPercent(prev.get(p.pid), p.cpuTicks, elapsed),
+        role: p.name.toLowerCase() === exeLower ? 'Launched program' : 'Game process'
+      }))
+      .sort((a, b) => b.memMB - a.memMB)
+      .slice(0, MAX_PROCESSES);
+    launch.prevTicks = new Map(under.map((p) => [p.pid, p.cpuTicks]));
+    launch.prevAt = now;
+    launch.lastPoll = now;
+
+    if (gameRunning && !launch.seen) {
+      addEvent(`Game process found: ${[...new Set(gameProcs.map((p) => p.name))].join(', ')}`);
+    }
+    const r = nextState({
+      childAlive: launch.childAlive, quick: launch.quick, seen: launch.seen,
+      lastSeen: launch.lastSeen, exitedAt: launch.exitedAt
+    }, now, gameRunning);
+    launch.seen = r.seen;
+    launch.lastSeen = r.lastSeen;
+    if (launch.childAlive || gameRunning) launch.lastActive = now;
+    setPhase(launch, r.phase);
+    if (r.finish) return finish(launch.seen ? 'the game closed' : 'no game started after the program closed');
+    notify('playtime-monitor', monitorSnapshot());
   });
 }
 
-/**
- * Many games start through a launcher (Steam, Epic, a setup stub) that exits
- * right away while the real game keeps running. If the process exits quickly,
- * keep the session open until the game's executable is gone.
- */
-function watchForGameProcess() {
-  const launch = activeLaunch;
-  if (!launch || !launch.exeName) return finish();
-  let seen = false;
-  setPhase(launch, 'following');
-  launch.watch = setInterval(() => {
-    isProcessRunning(launch.exeName, (running) => {
-      if (activeLaunch !== launch) return;
-      if (running) {
-        seen = true;
-        setPhase(launch, 'running');
-        return;
-      }
-      const elapsed = Date.now() - launch.start;
-      if (seen || elapsed > WATCH_GIVE_UP_MS) finish();
-    });
-  }, WATCH_POLL_MS);
-}
+/* ---------- launching ---------- */
 
 function launch(game) {
   if (!game || !game.installPath || !fs.existsSync(game.installPath)) {
@@ -122,35 +263,75 @@ function launch(game) {
   if (activeLaunch) return { launched: false, error: 'A game is already running.' };
 
   const isScript = /\.(bat|cmd)$/i.test(game.installPath);
+  let child;
   try {
-    const child = spawn(game.installPath, [], { stdio: 'ignore', shell: isScript, windowsHide: false });
-    const now = Date.now();
-    activeLaunch = {
-      id: game.id, start: now, savedUntil: now, timer: null, watch: null,
-      exeName: isScript ? null : path.basename(game.installPath),
-      phase: 'running', checkpoints: []
-    };
-    activeLaunch.timer = setInterval(() => {
-      checkpoint();
-      notify('playtime-saved', game.id);
-    }, CHECKPOINT_MS);
-
-    const onExit = () => {
-      if (!activeLaunch || activeLaunch.id !== game.id || activeLaunch.watch) return;
-      if (Date.now() - activeLaunch.start < QUICK_EXIT_MS) watchForGameProcess();
-      else finish();
-    };
-    child.on('exit', onExit);
-    child.on('error', () => { if (activeLaunch && activeLaunch.id === game.id) finish(); });
-    return { launched: true };
+    child = spawn(game.installPath, [], { stdio: 'ignore', shell: isScript, windowsHide: false });
   } catch (err) {
     return { launched: false, error: String(err && err.message ? err.message : err) };
   }
+
+  const now = Date.now();
+  const l = {
+    id: game.id,
+    start: now,
+    savedUntil: now,
+    lastActive: now,
+    dir: path.dirname(game.installPath),
+    exeName: isScript ? null : path.basename(game.installPath),
+    childAlive: true,
+    exitedAt: 0,
+    quick: false,
+    seen: false,
+    lastSeen: 0,
+    phase: 'running',
+    checkpoints: [],
+    events: [],
+    processes: [],
+    lastPoll: null,
+    prevTicks: null,
+    prevAt: 0,
+    polling: false,
+    listingFailed: false,
+    timer: null,
+    poll: null
+  };
+  activeLaunch = l;
+  addEvent(`Started ${l.exeName || game.installPath}`);
+  l.timer = setInterval(() => {
+    checkpoint();
+    notify('playtime-saved', game.id);
+  }, CHECKPOINT_MS);
+  l.poll = setInterval(tick, POLL_MS);
+
+  child.on('exit', () => {
+    if (activeLaunch !== l) return;
+    l.childAlive = false;
+    l.exitedAt = Date.now();
+    l.lastActive = l.exitedAt;
+    l.quick = l.exitedAt - l.start < QUICK_EXIT_MS;
+    addEvent(`${l.exeName || 'The program'} exited after ${Math.round((l.exitedAt - l.start) / 1000)}s`);
+    tick();
+  });
+  child.on('error', (err) => {
+    if (activeLaunch !== l) return;
+    addEvent(`Could not run it: ${err.message}`);
+    finish('the program could not run');
+  });
+
+  notify('playtime-started', { gameId: game.id });
+  tick();
+  return { launched: true };
 }
 
 /** Called when the app is closing so the running session is saved. */
 function stopAndSave() {
-  if (activeLaunch) finish();
+  if (activeLaunch) finish('the app was closed');
 }
 
-module.exports = { setNotifier, getActiveSession, recordSession, launch, stopAndSave, isProcessRunning };
+module.exports = {
+  setNotifier, setProcessLister, getActiveSession, monitorSnapshot,
+  recordSession, launch, stopAndSave,
+  // exported for tests
+  isUnder, cpuPercent, nextState, normalizeProcess, pollNow: tick,
+  QUICK_EXIT_MS, HANDOFF_WAIT_MS, GRACE_MS
+};
