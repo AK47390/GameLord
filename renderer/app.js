@@ -1359,10 +1359,6 @@ document.querySelectorAll('[data-toggle-section]').forEach((b) => b.addEventList
   const collapsed = b.closest('.nav-section').classList.toggle('collapsed');
   b.setAttribute('aria-expanded', String(!collapsed));
 }));
-$('sidebarSearch').addEventListener('click', () => {
-  navigate('games');
-  setTimeout(() => $('librarySearch').focus(), 50);
-});
 document.querySelectorAll('[data-layout]').forEach((b) => b.addEventListener('click', () => {
   state.layout = b.dataset.layout;
   renderLibrary();
