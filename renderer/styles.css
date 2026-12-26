@@ -1933,3 +1933,192 @@ button.sidebar-label:hover { color: #9fb0c9; }
   .grid-swap .game-card { animation: none; }
   .quest-badge.following { animation: none; }
 }
+
+/* ================= Sidebar: shelves, playtime highlights, genre order ================= */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.side-nav { display: flex; flex-direction: column; gap: 14px; }
+.sidebar .nav-section { display: grid; gap: 8px; }
+.sidebar .nav-section + .nav-section { margin-top: 0; }
+.sidebar .nav-section.collapsed > :not(.sidebar-label) { display: none; }
+.sidebar [hidden] { display: none !important; }
+
+/* Shelf and Settings rows share one highlight: hover, keyboard focus and the selected state. */
+.sidebar .nav-btn {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid #1a2436;
+  border-radius: 10px;
+  background: #0f1724;
+  color: #b9c6dc;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background .2s ease, border-color .2s ease, box-shadow .2s ease, color .2s ease;
+}
+.sidebar .nav-btn:hover { background: #141d2d; border-color: #2c3d5c; color: #e5ecf8; }
+.sidebar .nav-btn:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.sidebar .nav-btn.active,
+.sidebar .nav-btn[aria-current="page"],
+.sidebar #openSettings.active {
+  border-color: var(--gold);
+  background: #17202f;
+  box-shadow: inset 3px 0 0 var(--gold);
+  color: #f1dca2;
+}
+.sidebar .nav-btn .tile {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #2a3c5e, #111a27);
+  color: #c7d3e6;
+  transition: color .2s ease;
+}
+.sidebar .nav-btn .tile .icon { width: 17px; height: 17px; }
+.sidebar .nav-btn:hover .tile,
+.sidebar .nav-btn.active .tile,
+.sidebar .nav-btn[aria-current="page"] .tile,
+.sidebar #openSettings.active .tile { color: var(--gold); }
+.sidebar .nav-text { min-width: 0; display: grid; gap: 2px; }
+.sidebar .nav-text b { font-size: 12px; font-weight: 600; }
+.sidebar .nav-text small { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sidebar .nav-btn .nav-count { color: var(--gold); font-size: 12px; font-variant-numeric: tabular-nums; }
+.sidebar .shelves { display: grid; gap: 6px; }
+
+/* Playtime highlights */
+.sidebar .stats {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid #1a2436;
+  border-radius: 12px;
+  background: #0f1724;
+}
+.sidebar .stats-head { display: flex; align-items: center; justify-content: space-between; }
+.sidebar .stats-kicker { color: var(--muted); font-size: 10px; letter-spacing: 1.2px; text-transform: uppercase; }
+.sidebar .ring { width: 26px; height: 26px; }
+.sidebar .ring circle { fill: none; stroke-width: 3; }
+.sidebar .ring .track { stroke: #1f2b40; }
+.sidebar .ring .prog { stroke: var(--gold); stroke-linecap: round; transform: rotate(-90deg); transform-origin: 50% 50%; transition: stroke-dashoffset .25s linear; }
+.sidebar .stat-body { min-height: 58px; transition: opacity .35s ease, transform .35s ease; }
+.sidebar .stat-body.fade { opacity: 0; transform: translateY(4px); }
+.sidebar .stat-body b { display: block; margin-top: 2px; color: #f1dca2; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.sidebar .stat-body span { display: block; margin-top: 2px; color: #9aa8bf; font-size: 12px; }
+.sidebar .stat-foot { display: flex; align-items: center; gap: 8px; }
+.sidebar .dots { display: flex; gap: 5px; }
+.sidebar .dots i { width: 5px; height: 5px; border-radius: 50%; background: #2a3a58; transition: background .2s ease; }
+.sidebar .dots i.on { background: var(--gold); }
+.sidebar .stat-hint { margin-left: auto; color: var(--muted); font-size: 11px; }
+.sidebar #statNext {
+  padding: 3px 9px;
+  border: 1px solid #22304a;
+  border-radius: 6px;
+  background: none;
+  color: #9fb0c9;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.sidebar #statNext:hover { border-color: var(--gold); color: #f1dca2; }
+.sidebar #statNext:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+
+/* Containers for genres and collections */
+.sidebar .genres-box {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid #1a2436;
+  border-radius: 12px;
+  background: #0c121c;
+}
+.sidebar .box-hint { margin: 0 2px 2px; color: var(--muted); font-size: 11px; }
+.sidebar .genre-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; position: relative; }
+
+/* One genre row: handle, then the pick button. */
+.sidebar .genre {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: center;
+  gap: 2px;
+  padding-right: 4px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: #0f1724;
+  user-select: none;
+  transition: transform .26s cubic-bezier(.2, .7, .2, 1), scale .18s ease, box-shadow .18s ease, background .18s ease, border-color .18s ease;
+}
+.sidebar .genre:hover { border-color: #22304a; }
+/* Grab: the row lifts, grows slightly and gets a shadow. Transform is left out so the row follows the pointer. */
+.sidebar .genre.dragging {
+  z-index: 2;
+  scale: 1.04;
+  border-color: var(--gold);
+  background: #1a2538;
+  box-shadow: 0 14px 30px #000a, 0 0 0 1px #e7bb6933;
+  cursor: grabbing;
+  transition: scale .18s cubic-bezier(.2, .7, .2, 1), box-shadow .18s ease, background .18s ease, border-color .18s ease;
+}
+/* Keyboard move: a short gold pulse on the row that moved. */
+.sidebar .genre.moved { animation: side-moved .5s ease; }
+@keyframes side-moved {
+  0% { border-color: var(--gold); background: #1a2538; }
+  100% { border-color: transparent; background: #0f1724; }
+}
+.sidebar .grip {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  min-height: 30px;
+  color: #5d6b82;
+  font-size: 13px;
+  letter-spacing: -1px;
+  line-height: 1;
+  cursor: grab;
+  touch-action: none;
+  border-radius: 4px;
+  transition: color .15s ease;
+}
+.sidebar .genre:hover .grip { color: #9fb0c9; }
+.sidebar .grip:active { cursor: grabbing; }
+.sidebar .grip:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; color: var(--gold); }
+
+.sidebar .genre-pick {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 4px;
+  border: 0;
+  background: none;
+  color: #b9c6dc;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.sidebar .genre-pick:hover { color: #e5ecf8; }
+.sidebar .genre-pick:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 6px; }
+.sidebar .genre-pick.active { color: #f1dca2; }
+.sidebar .genre-pick .category-dot { margin: 0; }
+.sidebar .genre-pick .nav-count { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.sidebar #tagNav { display: grid; gap: 2px; }
+
+/* Settings at the bottom: same highlight as the shelves. */
+.sidebar .sidebar-bottom { margin-top: auto; padding-top: 12px; border-top: 1px solid #1a2436; }
+.sidebar #openSettings { width: 100%; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar *, .sidebar *::before, .sidebar *::after { transition-duration: 0s !important; animation: none !important; }
+}

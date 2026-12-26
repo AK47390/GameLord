@@ -590,7 +590,7 @@ function renderTagNav() {
   $('tagSection').hidden = counts.size === 0;
   $('tagNav').innerHTML = [...counts.entries()]
     .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([tag, n]) => `<button type="button" class="nav-item ${state.libraryTag === tag && state.route === 'games' ? 'active' : ''}" data-tag="${esc(tag)}"><span class="category-dot violet-dot"></span> ${esc(tag)} <span class="nav-count">${n}</span></button>`)
+    .map(([tag, n]) => `<button type="button" class="genre-pick ${state.libraryTag === tag && state.route === 'games' ? 'active' : ''}" data-tag="${esc(tag)}"><span class="category-dot violet-dot"></span> ${esc(tag)} <span class="nav-count">${n}</span></button>`)
     .join('');
 }
 
@@ -621,6 +621,7 @@ function renderRoute() {
   });
 
   renderTagNav();
+  refreshStats();
   if (state.route === 'home') renderHome();
   else if (state.route === 'playtime') renderPlaytime();
   else if (state.route === 'vault') renderVault();
@@ -644,6 +645,7 @@ function navigate(route) {
     return;
   }
   const changed = route !== state.route;
+  $('openSettings').classList.remove('active');
   state.route = route;
   if (location.hash !== `#${route}`) location.hash = route;
   window.scrollTo({ top: 0, behavior: 'auto' });
@@ -1202,6 +1204,7 @@ async function submitEditor(event) {
 /* ---------- settings ---------- */
 async function openSettings() {
   $('settingsFolder').textContent = (await api.getGamesFolder()) || 'No Game folder yet';
+  $('openSettings').classList.add('active');
   openLayer('settingsLayer');
 }
 
@@ -1294,6 +1297,236 @@ function playIntro() {
   }).then(() => { clearTimeout(timer); hide(); }, fallback);
 }
 
+/* ---------- sidebar: genre order (drag or arrow keys), playtime highlights ---------- */
+const GENRES = [
+  { name: 'RPG', dot: 'gold-dot' },
+  { name: 'Action', dot: 'red-dot' },
+  { name: 'Adventure', dot: 'blue-dot-solid' },
+  { name: 'Strategy', dot: 'gold-dot' },
+  { name: 'Racing', dot: 'red-dot' },
+  { name: 'Visual Novel', dot: 'violet-dot' }
+];
+const GENRE_ORDER_KEY = 'gameLord.genreOrder';
+
+function savedGenreOrder() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(GENRE_ORDER_KEY) || 'null'); } catch (e) {
+    // Unreadable storage: fall back to the default order.
+    saved = null;
+  }
+  const known = GENRES.map((g) => g.name);
+  const order = Array.isArray(saved) ? saved.filter((n) => known.includes(n)) : [];
+  known.forEach((n) => { if (!order.includes(n)) order.push(n); });
+  return order;
+}
+function saveGenreOrder() {
+  const order = [...$('genreList').children].map((li) => li.dataset.genre);
+  try { localStorage.setItem(GENRE_ORDER_KEY, JSON.stringify(order)); } catch (e) {
+    // Storage unavailable: the order lasts for this session only.
+    return;
+  }
+}
+
+function buildGenreList() {
+  const list = $('genreList');
+  list.innerHTML = '';
+  savedGenreOrder().forEach((name) => {
+    const meta = GENRES.find((g) => g.name === name);
+    const li = document.createElement('li');
+    li.className = 'genre';
+    li.dataset.genre = name;
+    li.innerHTML = `<span class="grip" tabindex="0" role="button" aria-label="Move ${esc(name)}">⋮⋮</span>`
+      + `<button type="button" class="genre-pick" data-collection="${esc(name)}"><span class="category-dot ${meta.dot}"></span><span>${esc(name)}</span><span class="nav-count" data-genre-count="${esc(name)}">0</span></button>`;
+    li.querySelector('.genre-pick').addEventListener('click', () => {
+      resetLibraryFilters();
+      navigate('games');
+      setGenre(name);
+    });
+    list.appendChild(li);
+  });
+}
+
+const reduceSidebarMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+function announceGenre(li) {
+  const items = [...$('genreList').children];
+  $('statLive').textContent = `${li.dataset.genre}, position ${items.indexOf(li) + 1} of ${items.length}`;
+}
+
+/* Reorder with a glide: rows that are not being dragged slide from their old place to the new one. */
+function reorderGenres(mutate, skip = null) {
+  const list = $('genreList');
+  const items = [...list.children];
+  const before = new Map(items.map((li) => [li, li.offsetTop]));   // offsetTop ignores transforms
+  mutate();
+  if (reduceSidebarMotion) return;
+  items.forEach((li) => {
+    if (li === skip) return;
+    const dy = before.get(li) - li.offsetTop;
+    if (!dy) return;
+    li.style.transition = 'none';
+    li.style.transform = `translateY(${dy}px)`;
+    void li.offsetHeight;             // commit the start position
+    li.style.transition = '';
+    li.style.transform = '';          // glide to the new position
+  });
+}
+
+function initGenreDrag() {
+  const list = $('genreList');
+  let drag = null;
+  list.addEventListener('pointerdown', (e) => {
+    const grip = e.target.closest('.grip');
+    if (!grip || e.button !== 0) return;
+    const li = grip.closest('.genre');
+    drag = { li, pointerId: e.pointerId, grabOffset: e.clientY - li.getBoundingClientRect().top };
+    grip.setPointerCapture(e.pointerId);
+    li.classList.add('dragging');
+    e.preventDefault();
+  });
+  list.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    const dragged = drag.li;
+    // The row follows the pointer: its top is the pointer position minus the grab offset.
+    const wanted = e.clientY - drag.grabOffset - list.getBoundingClientRect().top;
+    const center = wanted + dragged.offsetHeight / 2;
+    const others = [...list.children].filter((el) => el !== dragged);
+    const beforeEl = others.find((el) => el.offsetTop + el.offsetHeight / 2 > center);
+    const moveNeeded = beforeEl ? beforeEl.previousElementSibling !== dragged : list.lastElementChild !== dragged;
+    if (moveNeeded) {
+      reorderGenres(() => {
+        if (beforeEl) list.insertBefore(dragged, beforeEl);
+        else list.appendChild(dragged);
+      }, dragged);
+    }
+    dragged.style.transform = `translateY(${wanted - dragged.offsetTop}px)`;
+  });
+  const endDrag = (e) => {
+    if (!drag || (e && e.pointerId !== drag.pointerId)) return;
+    const li = drag.li;
+    li.classList.remove('dragging');
+    li.style.transform = '';          // glide into the final slot
+    announceGenre(li);
+    saveGenreOrder();
+    drag = null;
+  };
+  list.addEventListener('pointerup', endDrag);
+  list.addEventListener('pointercancel', endDrag);
+
+  list.addEventListener('keydown', (e) => {
+    const grip = e.target.closest('.grip');
+    if (!grip) return;
+    const li = grip.closest('.genre');
+    let moved = false;
+    if (e.key === 'ArrowUp' && li.previousElementSibling) {
+      e.preventDefault();
+      const prev = li.previousElementSibling;
+      reorderGenres(() => list.insertBefore(li, prev));
+      moved = true;
+    } else if (e.key === 'ArrowDown' && li.nextElementSibling) {
+      e.preventDefault();
+      const next = li.nextElementSibling;
+      reorderGenres(() => list.insertBefore(next, li));
+      moved = true;
+    }
+    if (!moved) return;
+    grip.focus();
+    li.classList.remove('moved');
+    void li.offsetWidth;
+    li.classList.add('moved');
+    announceGenre(li);
+    saveGenreOrder();
+  });
+}
+
+/* ---------- playtime highlights: four facts, one every 30 seconds ---------- */
+const STAT_ROTATE_MS = 30000;
+const STAT_TICK_MS = 250;
+const STAT_RING_CIRC = 2 * Math.PI * 10.5;
+const statState = { index: 0, elapsed: 0, hovered: false, items: [] };
+
+function statHighlights() {
+  const today = dateKey();
+  const week = getSeries(14);
+  const todaySeconds = week[13].seconds;
+  const thisWeek = week.slice(7).reduce((s, d) => s + d.seconds, 0);
+  const lastWeek = week.slice(0, 7).reduce((s, d) => s + d.seconds, 0);
+  const playedToday = statsGames().filter((g) => (g.history[today] || 0) > 0
+    || (activeSession && activeSession.gameId === g.id)).length;
+
+  let top = null;
+  statsGames().forEach((g) => {
+    const seconds = getSeries(7, g.id).reduce((s, d) => s + d.seconds, 0);
+    if (seconds > 0 && (!top || seconds > top.seconds)) top = { title: g.title, seconds };
+  });
+
+  const all = getSeries(365);
+  let i = all.length - 1;
+  const playedTodayAny = all[i].seconds > 0;
+  if (!playedTodayAny) i -= 1;                 // today is not over yet: the streak can still continue
+  let streak = 0;
+  while (i >= 0 && all[i].seconds > 0) { streak += 1; i -= 1; }
+
+  const diff = thisWeek - lastWeek;
+  const weekSub = thisWeek === 0 && lastWeek === 0 ? 'No playtime yet'
+    : diff > 0 ? `Up ${formatDuration(diff)} on the week before`
+      : diff < 0 ? `Down ${formatDuration(-diff)} on the week before`
+        : 'Same as the week before';
+
+  return [
+    { label: 'Today', value: formatDuration(todaySeconds), sub: `${playedToday} game${playedToday === 1 ? '' : 's'} played today` },
+    { label: 'Last 7 days', value: formatDuration(thisWeek), sub: weekSub },
+    { label: 'Most played this week', value: top ? top.title : 'Nothing yet', sub: top ? `${formatDuration(top.seconds)} this week` : 'Play a game to see it here' },
+    { label: 'Play streak', value: `${streak} day${streak === 1 ? '' : 's'}`, sub: streak === 0 ? 'Play today to start one' : (playedTodayAny ? 'Keep it going tomorrow' : 'Play today to keep it going') }
+  ];
+}
+
+function setStatText(index) {
+  const h = statState.items[index];
+  if (!h) return;
+  $('statLabel').textContent = h.label;
+  $('statValue').textContent = h.value;
+  $('statSub').textContent = h.sub;
+  [...$('statDots').children].forEach((d, i) => d.classList.toggle('on', i === index));
+}
+function refreshStats() {
+  statState.items = statHighlights();
+  setStatText(statState.index);
+}
+function showStat(index, announce) {
+  statState.index = index;
+  statState.elapsed = 0;
+  const body = $('statBody');
+  body.classList.add('fade');
+  setTimeout(() => {
+    refreshStats();
+    body.classList.remove('fade');
+  }, reduceSidebarMotion ? 0 : 350);
+  if (announce) {
+    refreshStats();
+    const h = statState.items[index];
+    if (h) $('statLive').textContent = `${h.label}: ${h.value}`;
+  }
+}
+
+function initStats() {
+  const count = statHighlights().length;
+  $('statDots').innerHTML = Array.from({ length: count }, (_, i) => `<i class="${i === 0 ? 'on' : ''}"></i>`).join('');
+  $('statNext').addEventListener('click', () => showStat((statState.index + 1) % count, true));
+  const stats = $('stats');
+  stats.addEventListener('mouseenter', () => { statState.hovered = true; });
+  stats.addEventListener('mouseleave', () => { statState.hovered = false; });
+  $('ringProg').style.strokeDasharray = String(STAT_RING_CIRC);
+  setInterval(() => {
+    if (!statState.hovered) statState.elapsed += STAT_TICK_MS;
+    if (statState.elapsed >= STAT_ROTATE_MS) showStat((statState.index + 1) % count, true);
+    const left = Math.max(0, Math.ceil((STAT_ROTATE_MS - statState.elapsed) / 1000));
+    $('statHint').textContent = statState.hovered ? 'Paused' : `Next in ${left} s`;
+    $('ringProg').style.strokeDashoffset = String(STAT_RING_CIRC * (statState.elapsed / STAT_ROTATE_MS));
+  }, STAT_TICK_MS);
+  initGenreDrag();
+  refreshStats();
+}
+
 /* ---------- events ---------- */
 function resetLibraryFilters() {
   state.libraryQuery = ''; state.libraryGenre = 'all'; state.librarySource = 'all'; state.librarySort = 'recent'; state.libraryTag = 'all';
@@ -1350,11 +1583,8 @@ document.querySelectorAll('.layer').forEach((layer) => {
 });
 
 document.querySelectorAll('[data-route]').forEach((b) => b.addEventListener('click', () => navigate(b.dataset.route)));
-document.querySelectorAll('[data-collection]').forEach((b) => b.addEventListener('click', () => {
-  resetLibraryFilters();
-  navigate('games');
-  setGenre(b.dataset.collection);
-}));
+buildGenreList();
+initStats();
 document.querySelectorAll('[data-toggle-section]').forEach((b) => b.addEventListener('click', () => {
   const collapsed = b.closest('.nav-section').classList.toggle('collapsed');
   b.setAttribute('aria-expanded', String(!collapsed));
@@ -1644,7 +1874,10 @@ api.onPlaytimePhase((info) => {
 
 // Live ticking while a session runs.
 setInterval(() => {
-  if (activeSession) updateSessionUI();
+  if (activeSession) {
+    updateSessionUI();
+    refreshStats();
+  }
 }, 1000);
 
 playIntro();
