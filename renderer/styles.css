@@ -45,7 +45,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 .app-shell {
   display: grid;
-  grid-template-columns: 218px minmax(0, 1fr);
+  grid-template-columns: 256px minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   min-height: 100vh;
 }
@@ -1940,7 +1940,7 @@ button.sidebar-label:hover { color: #9fb0c9; }
   flex-direction: column;
   gap: 14px;
   overflow-y: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
 }
 .side-nav { display: flex; flex-direction: column; gap: 14px; }
 .sidebar .nav-section { display: grid; gap: 8px; }
