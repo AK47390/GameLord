@@ -142,6 +142,7 @@ function serialize(game) {
     installPath: game.installPath || '',
     launcher: Boolean(game.launcher),
     history: game.history || {},
+    extraPaths: game.extraPaths || [],
     archivedSeconds: game.archivedSeconds || 0,
     totalSeconds: totalSecondsOf(game),
     pfpUrl: imageLink(game, 'pfp'),
@@ -171,6 +172,8 @@ function saveGame(game) {
     added: game.added,
     installPath: game.installPath,
     launcher: Boolean(game.launcher),
+    sessionLog: Array.isArray(game.sessionLog) ? game.sessionLog : [],
+    extraPaths: Array.isArray(game.extraPaths) ? game.extraPaths : [],
     pfp: game.pfp,
     background: game.background,
     thumb: game.thumb,
@@ -280,6 +283,8 @@ function loadGamesFromDisk() {
       added: Number(meta.added) || Date.now(),
       installPath: typeof meta.installPath === 'string' ? meta.installPath : '',
       launcher: Boolean(meta.launcher),
+      sessionLog: Array.isArray(meta.sessionLog) ? meta.sessionLog.slice(-40) : [],
+      extraPaths: sanitizeExtraPaths(meta.extraPaths),
       pfp: typeof meta.pfp === 'string' ? meta.pfp : null,
       background: typeof meta.background === 'string' ? meta.background : null,
       thumb: typeof meta.thumb === 'string' ? meta.thumb : null,
@@ -305,7 +310,31 @@ function activateGamesRoot(root) {
   return lib.games.length;
 }
 
+const MAX_EXTRA_PATHS = 5;
+
+/**
+ * Extra folders for a launcher game: the folders the game's files live in, when they are not the
+ * launcher's folder. Whole drives are refused, because watching a drive would count everything.
+ */
+function sanitizeExtraPaths(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const raw of list) {
+    let p = String(raw || '').trim().slice(0, 260).replace(/[\\/]+$/, '');
+    if (!/^([a-zA-Z]:[\\/]|\\\\)/.test(p)) continue; // must be an absolute Windows path
+    if (/^[a-zA-Z]:$/.test(p)) continue;                   // a drive root, e.g. C:
+    const key = p.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(p);
+    if (out.length >= MAX_EXTRA_PATHS) break;
+  }
+  return out;
+}
+
 module.exports = {
+  sanitizeExtraPaths, MAX_EXTRA_PATHS,
   lib, GAME_FOLDER_NAME, VALID_GENRES, VALID_THEMES, MAX_TAGS,
   dateKey, safeFolderName, uniqueFolderName, gameDir, byId, requireFolder,
   sanitizeHistory, sanitizeTags, sanitizeRating, sanitizeFocus, DEFAULT_FOCUS, totalSecondsOf,

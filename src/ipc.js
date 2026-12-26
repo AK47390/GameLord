@@ -91,6 +91,7 @@ function registerIpc() {
       added: Date.now(),
       installPath: String(fields.installPath || '').trim(),
       launcher: Boolean(fields.launcher),
+      extraPaths: library.sanitizeExtraPaths(fields.extraPaths),
       pfp: null, background: null, thumb: null,
       history: {}, archivedSeconds: 0
     };
@@ -119,6 +120,7 @@ function registerIpc() {
     if (Array.isArray(fields.tags)) game.tags = library.sanitizeTags(fields.tags);
     if (typeof fields.installPath === 'string') game.installPath = fields.installPath.trim();
     if (typeof fields.launcher === 'boolean') game.launcher = fields.launcher;
+    if (Array.isArray(fields.extraPaths)) game.extraPaths = library.sanitizeExtraPaths(fields.extraPaths);
     if (typeof fields.favorite === 'boolean') game.favorite = fields.favorite;
     if (typeof fields.hidden === 'boolean') game.hidden = fields.hidden;
     if (fields.bgFocus) game.bgFocus = library.sanitizeFocus(fields.bgFocus);
@@ -220,6 +222,13 @@ function registerIpc() {
       title: 'Select the game executable',
       properties: ['openFile'],
       filters: [{ name: 'Executables', extensions: ['exe', 'bat', 'cmd'] }, { name: 'All files', extensions: ['*'] }]
+    });
+    return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
+  });
+  ipcMain.handle('pick-folder', async () => {
+    const r = await dialog.showOpenDialog(win.getWindow(), {
+      title: 'Choose a folder the game uses',
+      properties: ['openDirectory']
     });
     return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
   });

@@ -10,12 +10,15 @@
 //    (HoYoPlay, for example) stay open for minutes first. For those games the session stays open
 //    ("Following launcher") until a game process appears. It ends once the game has been gone for
 //    a while, or if no game appears within the hand-off wait.
+//  - For a launcher game, every .exe in the game folder is read once at launch and watched for the
+//    whole session, so a game whose path is hidden is still found by its file name.
 //  - Only time while something is running is recorded.
 
 const path = require('path');
 const fs = require('fs');
 const { spawn, execFile } = require('child_process');
 const { dateKey, saveGame, byId } = require('./library');
+const { listFolderExecutables } = require('./scan');
 
 const CHECKPOINT_MS = 60 * 1000;      // save progress this often while a game runs
 const POLL_MS = 5 * 1000;             // how often Windows is asked for the process list
@@ -23,6 +26,8 @@ const QUICK_EXIT_MS = 60 * 1000;      // an exit sooner than this may be a launc
 const HANDOFF_WAIT_MS = 3 * 60 * 1000; // after a hand-off, how long to wait for the game to appear
 const GRACE_MS = 20 * 1000;           // the game must be gone this long before the session ends
 const MAX_EVENTS = 60;
+const MAX_SAMPLES = 120;       // live CPU samples kept for the monitor graph (about ten minutes)
+const MAX_SESSION_LOG = 40;    // sessions kept per game, with their per-minute CPU and memory
 const MAX_PROCESSES = 30;
 
 let activeLaunch = null;
@@ -177,6 +182,28 @@ function setPhase(launch, phase) {
   notify('playtime-phase', { gameId: launch.id, phase, exeName: launch.exeName });
 }
 
+/**
+ * Adds one CPU/memory sample to the minute it falls in. `minutes` is keyed by the minute's start time.
+ * Only the peak, the sum (for the average), and the count are kept, so a long session stays small.
+ */
+function addMinuteSample(minutes, at, cpu, memMB) {
+  const key = Math.floor(at / 60000) * 60000;
+  const m = minutes[key] || (minutes[key] = { t: key, peakCpu: 0, sumCpu: 0, n: 0, peakMemMB: 0 });
+  m.peakCpu = Math.max(m.peakCpu, cpu);
+  m.sumCpu += cpu;
+  m.n += 1;
+  m.peakMemMB = Math.max(m.peakMemMB, memMB);
+  return m;
+}
+
+/** The stored form of the per-minute samples, in time order. */
+function minuteList(minutes) {
+  const round = (v) => Math.round(v * 10) / 10;
+  return Object.values(minutes)
+    .sort((a, b) => a.t - b.t)
+    .map((m) => ({ t: m.t, peakCpu: round(m.peakCpu), avgCpu: round(m.sumCpu / m.n), peakMemMB: round(m.peakMemMB) }));
+}
+
 /** What the monitor window shows. Every value comes from the process list or the session. */
 function monitorSnapshot() {
   if (!activeLaunch) return null;
@@ -189,6 +216,7 @@ function monitorSnapshot() {
     phase: l.phase,
     exeName: l.exeName || '',
     folder: l.dir,
+    folders: l.watchDirs.slice(),
     startedAt: l.start,
     elapsedSeconds: Math.floor((now - l.start) / 1000),
     launchedAlive: l.childAlive,
@@ -197,6 +225,7 @@ function monitorSnapshot() {
     pollEverySeconds: POLL_MS / 1000,
     checkpoints: l.checkpoints.slice(-20),
     processes: l.processes,
+    samples: l.samples.slice(),
     events: l.events.slice().reverse()
   };
 }
@@ -224,6 +253,13 @@ function finish(reason) {
   checkpoint();
   const seconds = Math.max(0, Math.round((l.savedUntil - l.start) / 1000));
   addEvent(`Session ended: ${reason}`);
+  // Keep the session's CPU and memory per minute with the game, so it can be looked at later.
+  const game = byId(l.id);
+  if (game && Object.keys(l.minutes).length) {
+    game.sessionLog = [...(game.sessionLog || []), { start: l.start, end: l.savedUntil, minutes: minuteList(l.minutes) }]
+      .slice(-MAX_SESSION_LOG);
+    saveGame(game);
+  }
   activeLaunch = null;
   notify('playtime-updated', { gameId: l.id, seconds });
 }
@@ -249,7 +285,13 @@ function tick() {
     // A game whose path is hidden (anti-cheat often hides it) is recognised when it is the window in
     // front and started after this session did. Such a process cannot be matched by folder.
     const isForegroundGame = (p) => p.pid === fg && !p.path && p.created >= launch.start - 5000;
-    const under = all.filter((p) => isLaunched(p) || isUnder(p.path, launch.dir) || isForegroundGame(p));
+    // Launcher games: every .exe found in the game folder at launch counts. A hidden-path process
+    // counts by its file name. A visible path must still be inside the folder, so a same-named
+    // program elsewhere is ignored.
+    // "The game folders" are the launcher's folder plus any extra paths the user added for this game.
+    const inGameFolders = (p) => launch.watchDirs.some((d) => isUnder(p.path, d));
+    const isWatchedName = (p) => launch.watchNames.has(p.name.toLowerCase()) && (!p.path || inGameFolders(p));
+    const under = all.filter((p) => isLaunched(p) || inGameFolders(p) || isForegroundGame(p) || isWatchedName(p));
     const gameProcs = under.filter((p) => !isLaunched(p));
     const gameRunning = gameProcs.length > 0;
     const frontGame = gameProcs.find((p) => p.pid === fg);
@@ -272,6 +314,14 @@ function tick() {
       .sort((a, b) => b.memMB - a.memMB)
       .slice(0, MAX_PROCESSES);
     launch.prevTicks = new Map(under.map((p) => [p.pid, p.cpuTicks]));
+    if (launch.processes.length) {
+      // The whole session's weight: all the programs the session watches, summed.
+      const cpu = Math.round(launch.processes.reduce((sum, p) => sum + p.cpuPct, 0) * 10) / 10;
+      const memMB = Math.round(launch.processes.reduce((sum, p) => sum + p.memMB, 0) * 10) / 10;
+      launch.samples.push({ t: now, cpu, memMB });
+      if (launch.samples.length > MAX_SAMPLES) launch.samples.shift();
+      addMinuteSample(launch.minutes, now, cpu, memMB);
+    }
     launch.prevAt = now;
     launch.lastPoll = now;
 
@@ -316,6 +366,9 @@ function launch(game) {
     exeName: isScript ? null : path.basename(game.installPath),
     launcher: Boolean(game.launcher),
     childPid: child.pid,
+    watchNames: new Set(),
+    samples: [],
+    minutes: {},
     childAlive: true,
     exitedAt: 0,
     quick: false,
@@ -336,6 +389,17 @@ function launch(game) {
   };
   activeLaunch = l;
   addEvent(`Started ${l.exeName || game.installPath}`);
+  l.watchDirs = [l.dir];
+  if (game.launcher) {
+    // The launcher's folder, plus the extra paths the user added for this game (where the game's files live).
+    for (const extra of (Array.isArray(game.extraPaths) ? game.extraPaths : [])) {
+      if (!l.watchDirs.some((d) => d.toLowerCase() === extra.toLowerCase())) l.watchDirs.push(extra);
+    }
+    // Read the folders once, when the game starts. Every program found there is watched for the session.
+    l.watchNames = new Set(l.watchDirs.flatMap((d) => listFolderExecutables(d)));
+    const folders = l.watchDirs.length;
+    addEvent(`Watching ${l.watchNames.size} program${l.watchNames.size === 1 ? '' : 's'} in ${folders} folder${folders === 1 ? '' : 's'}`);
+  }
   l.timer = setInterval(() => {
     checkpoint();
     notify('playtime-saved', game.id);
@@ -373,6 +437,6 @@ module.exports = {
   setNotifier, setProcessLister, getActiveSession, monitorSnapshot,
   recordSession, launch, stopAndSave,
   // exported for tests
-  isUnder, cpuPercent, nextState, normalizeProcess, pollNow: tick,
+  isUnder, cpuPercent, nextState, normalizeProcess, addMinuteSample, minuteList, pollNow: tick,
   HANDOFF_WAIT_MS, GRACE_MS
 };

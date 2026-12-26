@@ -41,4 +41,29 @@ function scanForGames(root, { maxDepth = 4, maxResults = 300 } = {}) {
   return results;
 }
 
-module.exports = { scanForGames, cleanTitle };
+/**
+ * Every .exe file name under `root` (down to `maxDepth` folders), lower-cased, with no filtering by
+ * name. Used to watch a launcher game: any of these running means the game is running. Installer
+ * and redistributable folders are still skipped.
+ */
+function listFolderExecutables(root, { maxDepth = 4, maxFiles = 3000 } = {}) {
+  const names = new Set();
+  const queue = [{ dir: root, depth: 0 }];
+  while (queue.length && names.size < maxFiles) {
+    const { dir, depth } = queue.shift();
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (depth < maxDepth && !entry.name.startsWith('.') && !SKIP_DIRS.test(entry.name)) {
+          queue.push({ dir: path.join(dir, entry.name), depth: depth + 1 });
+        }
+      } else if (entry.isFile() && /\.exe$/i.test(entry.name)) {
+        names.add(entry.name.toLowerCase());
+      }
+    }
+  }
+  return [...names];
+}
+
+module.exports = { scanForGames, cleanTitle, listFolderExecutables };

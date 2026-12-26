@@ -335,6 +335,7 @@ function setGenre(genre) {
   $('libraryGenre').value = genre;
   gridSwap = true;
   renderLibrary();
+  renderTagNav();
 }
 
 function renderLibrary() {
@@ -417,18 +418,19 @@ function renderChart(containerId, options = {}) {
   </div>`;
 }
 
-/* Timeline: cumulative playtime on a Cartesian plane (x = day, y = hours). */
+/* Timeline: daily playtime on a Cartesian plane (x = day, y = hours played that day). */
 function renderTimeline() {
   const container = $('timelineChart');
   const days = chartRangeDays();
   const series = getSeries(days);
-  let running = 0;
-  const points = series.map((d) => ({ date: d.date, total: (running += d.seconds) }));
-  const grandTotal = running;
+  // Each point is that day's own playtime, so yesterday's hours never carry into today.
+  const points = series.map((d) => ({ date: d.date, seconds: d.seconds }));
+  const grandTotal = points.reduce((sum, p) => sum + p.seconds, 0);
 
   const W = 900, H = 340, padL = 70, padR = 24, padT = 22, padB = 44;
   const plotW = W - padL - padR, plotH = H - padT - padB;
-  const maxHours = Math.max(1, Math.ceil(points[points.length - 1].total / 3600));
+  const peakSeconds = Math.max(0, ...points.map((p) => p.seconds));
+  const maxHours = Math.max(1, Math.ceil(peakSeconds / 3600));
   const niceStep = maxHours <= 5 ? 1 : maxHours <= 12 ? 2 : maxHours <= 30 ? 5 : Math.ceil(maxHours / 6);
   const yMax = Math.max(niceStep, Math.ceil(maxHours / niceStep) * niceStep);
 
@@ -448,16 +450,16 @@ function renderTimeline() {
     return `<text x="${x(i).toFixed(1)}" y="${H - padB + 22}" class="tl-tick" text-anchor="middle">${label}</text>`;
   }).join('');
 
-  const coords = points.map((p, i) => [x(i), y(p.total)]);
+  const coords = points.map((p, i) => [x(i), y(p.seconds)]);
   const line = coords.map(([cx, cy], i) => `${i ? 'L' : 'M'}${cx.toFixed(1)},${cy.toFixed(1)}`).join(' ');
   const area = `${line} L${x(points.length - 1).toFixed(1)},${(H - padB).toFixed(1)} L${x(0).toFixed(1)},${(H - padB).toFixed(1)} Z`;
   const dots = points.map((p, i) => {
-    const tip = `${p.date.toLocaleDateString('en', { month: 'short', day: 'numeric' })} · ${formatDuration(p.total)} total`;
+    const tip = `${p.date.toLocaleDateString('en', { month: 'short', day: 'numeric' })} · ${formatDuration(p.seconds)} played`;
     return `<circle cx="${coords[i][0].toFixed(1)}" cy="${coords[i][1].toFixed(1)}" r="${points.length > 60 ? 2 : 3.5}" class="tl-dot"><title>${esc(tip)}</title></circle>`;
   }).join('');
 
   $('timelineSubtitle').textContent = `Last ${days} days · ${formatDuration(grandTotal)} total`;
-  container.innerHTML = `<svg class="timeline-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Cumulative playtime over the last ${days} days, total ${formatDuration(grandTotal)}">
+  container.innerHTML = `<svg class="timeline-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Daily playtime over the last ${days} days, total ${formatDuration(grandTotal)}">
     <defs>
       <linearGradient id="tlFill" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0" stop-color="#e7bb69" stop-opacity=".35"/><stop offset="1" stop-color="#e7bb69" stop-opacity="0"/>
@@ -577,12 +579,18 @@ function routeFromHash() {
 }
 
 function renderTagNav() {
+  document.querySelectorAll('[data-genre-count]').forEach((el) => {
+    el.textContent = String(visibleGames().filter((g) => g.genre === el.dataset.genreCount).length);
+  });
+  document.querySelectorAll('[data-collection]').forEach((b) => {
+    b.classList.toggle('active', state.route === 'games' && state.libraryGenre === b.dataset.collection);
+  });
   const counts = new Map();
   visibleGames().forEach((g) => g.tags.forEach((t) => counts.set(t, (counts.get(t) || 0) + 1)));
   $('tagSection').hidden = counts.size === 0;
   $('tagNav').innerHTML = [...counts.entries()]
     .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([tag, n]) => `<button type="button" class="nav-item ${state.libraryTag === tag && state.route === 'games' ? 'active' : ''}" data-tag="${esc(tag)}"><span class="category-dot violet-dot"></span> ${esc(tag)} <span class="nav-count">${n}</span></button>`)
+    .map(([tag, n]) => `<button type="button" class="genre-pick ${state.libraryTag === tag && state.route === 'games' ? 'active' : ''}" data-tag="${esc(tag)}"><span class="category-dot violet-dot"></span> ${esc(tag)} <span class="nav-count">${n}</span></button>`)
     .join('');
 }
 
@@ -613,6 +621,7 @@ function renderRoute() {
   });
 
   renderTagNav();
+  refreshStats();
   if (state.route === 'home') renderHome();
   else if (state.route === 'playtime') renderPlaytime();
   else if (state.route === 'vault') renderVault();
@@ -636,6 +645,7 @@ function navigate(route) {
     return;
   }
   const changed = route !== state.route;
+  $('openSettings').classList.remove('active');
   state.route = route;
   if (location.hash !== `#${route}`) location.hash = route;
   window.scrollTo({ top: 0, behavior: 'auto' });
@@ -1059,6 +1069,8 @@ function openEditor(mode, id = null) {
   $('editNotes').value = game ? game.notes : '';
   $('editHidden').checked = game ? game.hidden : false;
   $('editLauncher').checked = game ? Boolean(game.launcher) : false;
+  editState.extraPaths = game && Array.isArray(game.extraPaths) ? game.extraPaths.slice() : [];
+  syncExtraPaths();
   editState.pfpPreview = game && game.pfpUrl ? game.pfpUrl : null;
   editState.bgPreview = game && game.backgroundUrl ? game.backgroundUrl : null;
   editState.bgFocus = { ...DEFAULT_FOCUS, ...(game ? game.bgFocus : {}) };
@@ -1160,6 +1172,7 @@ async function submitEditor(event) {
     notes: $('editNotes').value.trim(),
     hidden: $('editHidden').checked,
     launcher: $('editLauncher').checked,
+    extraPaths: $('editLauncher').checked ? editState.extraPaths.slice() : [],
     bgFocus: editState.bgFocus,
     pfpFocus: editState.pfpFocus
   };
@@ -1191,6 +1204,7 @@ async function submitEditor(event) {
 /* ---------- settings ---------- */
 async function openSettings() {
   $('settingsFolder').textContent = (await api.getGamesFolder()) || 'No Game folder yet';
+  $('openSettings').classList.add('active');
   openLayer('settingsLayer');
 }
 
@@ -1266,8 +1280,251 @@ function setFullscreenIcon(on) {
 function playIntro() {
   const intro = $('intro');
   intro.classList.add('play');
-  setTimeout(() => intro.classList.add('leave'), 7300);
-  setTimeout(() => { intro.hidden = true; }, 8000);
+  const hide = () => { intro.hidden = true; };
+  const timer = setTimeout(hide, 8000); // safety net if the animation stalls
+  const fallback = () => intro.classList.add('static'); // text only, no WebGL
+  if (!window.CrownIntro) {
+    fallback();
+    return;
+  }
+  window.CrownIntro.play({
+    container: $('introScene'),
+    title: $('introTitle'),
+    sub: $('introSub'),
+    flash: $('introFlash'),
+    bar: $('introBar'),
+    barFill: $('introBarFill')
+  }).then(() => { clearTimeout(timer); hide(); }, fallback);
+}
+
+/* ---------- sidebar: genre order (drag or arrow keys), playtime highlights ---------- */
+const GENRES = [
+  { name: 'RPG', dot: 'gold-dot' },
+  { name: 'Action', dot: 'red-dot' },
+  { name: 'Adventure', dot: 'blue-dot-solid' },
+  { name: 'Strategy', dot: 'gold-dot' },
+  { name: 'Racing', dot: 'red-dot' },
+  { name: 'Visual Novel', dot: 'violet-dot' }
+];
+const GENRE_ORDER_KEY = 'gameLord.genreOrder';
+
+function savedGenreOrder() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(GENRE_ORDER_KEY) || 'null'); } catch (e) {
+    // Unreadable storage: fall back to the default order.
+    saved = null;
+  }
+  const known = GENRES.map((g) => g.name);
+  const order = Array.isArray(saved) ? saved.filter((n) => known.includes(n)) : [];
+  known.forEach((n) => { if (!order.includes(n)) order.push(n); });
+  return order;
+}
+function saveGenreOrder() {
+  const order = [...$('genreList').children].map((li) => li.dataset.genre);
+  try { localStorage.setItem(GENRE_ORDER_KEY, JSON.stringify(order)); } catch (e) {
+    // Storage unavailable: the order lasts for this session only.
+    return;
+  }
+}
+
+function buildGenreList() {
+  const list = $('genreList');
+  list.innerHTML = '';
+  savedGenreOrder().forEach((name) => {
+    const meta = GENRES.find((g) => g.name === name);
+    const li = document.createElement('li');
+    li.className = 'genre';
+    li.dataset.genre = name;
+    li.innerHTML = `<span class="grip" tabindex="0" role="button" aria-label="Move ${esc(name)}">⋮⋮</span>`
+      + `<button type="button" class="genre-pick" data-collection="${esc(name)}"><span class="category-dot ${meta.dot}"></span><span>${esc(name)}</span><span class="nav-count" data-genre-count="${esc(name)}">0</span></button>`;
+    li.querySelector('.genre-pick').addEventListener('click', () => {
+      resetLibraryFilters();
+      navigate('games');
+      setGenre(name);
+    });
+    list.appendChild(li);
+  });
+}
+
+const reduceSidebarMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+function announceGenre(li) {
+  const items = [...$('genreList').children];
+  $('statLive').textContent = `${li.dataset.genre}, position ${items.indexOf(li) + 1} of ${items.length}`;
+}
+
+/* Reorder with a glide: rows that are not being dragged slide from their old place to the new one. */
+function reorderGenres(mutate, skip = null) {
+  const list = $('genreList');
+  const items = [...list.children];
+  const before = new Map(items.map((li) => [li, li.offsetTop]));   // offsetTop ignores transforms
+  mutate();
+  if (reduceSidebarMotion) return;
+  items.forEach((li) => {
+    if (li === skip) return;
+    const dy = before.get(li) - li.offsetTop;
+    if (!dy) return;
+    li.style.transition = 'none';
+    li.style.transform = `translateY(${dy}px)`;
+    void li.offsetHeight;             // commit the start position
+    li.style.transition = '';
+    li.style.transform = '';          // glide to the new position
+  });
+}
+
+function initGenreDrag() {
+  const list = $('genreList');
+  let drag = null;
+  list.addEventListener('pointerdown', (e) => {
+    const grip = e.target.closest('.grip');
+    if (!grip || e.button !== 0) return;
+    const li = grip.closest('.genre');
+    drag = { li, pointerId: e.pointerId, grabOffset: e.clientY - li.getBoundingClientRect().top };
+    grip.setPointerCapture(e.pointerId);
+    li.classList.add('dragging');
+    e.preventDefault();
+  });
+  list.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    const dragged = drag.li;
+    // The row follows the pointer: its top is the pointer position minus the grab offset.
+    const wanted = e.clientY - drag.grabOffset - list.getBoundingClientRect().top;
+    const center = wanted + dragged.offsetHeight / 2;
+    const others = [...list.children].filter((el) => el !== dragged);
+    const beforeEl = others.find((el) => el.offsetTop + el.offsetHeight / 2 > center);
+    const moveNeeded = beforeEl ? beforeEl.previousElementSibling !== dragged : list.lastElementChild !== dragged;
+    if (moveNeeded) {
+      reorderGenres(() => {
+        if (beforeEl) list.insertBefore(dragged, beforeEl);
+        else list.appendChild(dragged);
+      }, dragged);
+    }
+    dragged.style.transform = `translateY(${wanted - dragged.offsetTop}px)`;
+  });
+  const endDrag = (e) => {
+    if (!drag || (e && e.pointerId !== drag.pointerId)) return;
+    const li = drag.li;
+    li.classList.remove('dragging');
+    li.style.transform = '';          // glide into the final slot
+    announceGenre(li);
+    saveGenreOrder();
+    drag = null;
+  };
+  list.addEventListener('pointerup', endDrag);
+  list.addEventListener('pointercancel', endDrag);
+
+  list.addEventListener('keydown', (e) => {
+    const grip = e.target.closest('.grip');
+    if (!grip) return;
+    const li = grip.closest('.genre');
+    let moved = false;
+    if (e.key === 'ArrowUp' && li.previousElementSibling) {
+      e.preventDefault();
+      const prev = li.previousElementSibling;
+      reorderGenres(() => list.insertBefore(li, prev));
+      moved = true;
+    } else if (e.key === 'ArrowDown' && li.nextElementSibling) {
+      e.preventDefault();
+      const next = li.nextElementSibling;
+      reorderGenres(() => list.insertBefore(next, li));
+      moved = true;
+    }
+    if (!moved) return;
+    grip.focus();
+    li.classList.remove('moved');
+    void li.offsetWidth;
+    li.classList.add('moved');
+    announceGenre(li);
+    saveGenreOrder();
+  });
+}
+
+/* ---------- playtime highlights: four facts, one every 30 seconds ---------- */
+const STAT_ROTATE_MS = 30000;
+const STAT_TICK_MS = 250;
+const STAT_RING_CIRC = 2 * Math.PI * 10.5;
+const statState = { index: 0, elapsed: 0, hovered: false, items: [] };
+
+function statHighlights() {
+  const today = dateKey();
+  const week = getSeries(14);
+  const todaySeconds = week[13].seconds;
+  const thisWeek = week.slice(7).reduce((s, d) => s + d.seconds, 0);
+  const lastWeek = week.slice(0, 7).reduce((s, d) => s + d.seconds, 0);
+  const playedToday = statsGames().filter((g) => (g.history[today] || 0) > 0
+    || (activeSession && activeSession.gameId === g.id)).length;
+
+  let top = null;
+  statsGames().forEach((g) => {
+    const seconds = getSeries(7, g.id).reduce((s, d) => s + d.seconds, 0);
+    if (seconds > 0 && (!top || seconds > top.seconds)) top = { title: g.title, seconds };
+  });
+
+  const all = getSeries(365);
+  let i = all.length - 1;
+  const playedTodayAny = all[i].seconds > 0;
+  if (!playedTodayAny) i -= 1;                 // today is not over yet: the streak can still continue
+  let streak = 0;
+  while (i >= 0 && all[i].seconds > 0) { streak += 1; i -= 1; }
+
+  const diff = thisWeek - lastWeek;
+  const weekSub = thisWeek === 0 && lastWeek === 0 ? 'No playtime yet'
+    : diff > 0 ? `Up ${formatDuration(diff)} on the week before`
+      : diff < 0 ? `Down ${formatDuration(-diff)} on the week before`
+        : 'Same as the week before';
+
+  return [
+    { label: 'Today', value: formatDuration(todaySeconds), sub: `${playedToday} game${playedToday === 1 ? '' : 's'} played today` },
+    { label: 'Last 7 days', value: formatDuration(thisWeek), sub: weekSub },
+    { label: 'Most played this week', value: top ? top.title : 'Nothing yet', sub: top ? `${formatDuration(top.seconds)} this week` : 'Play a game to see it here' },
+    { label: 'Play streak', value: `${streak} day${streak === 1 ? '' : 's'}`, sub: streak === 0 ? 'Play today to start one' : (playedTodayAny ? 'Keep it going tomorrow' : 'Play today to keep it going') }
+  ];
+}
+
+function setStatText(index) {
+  const h = statState.items[index];
+  if (!h) return;
+  $('statLabel').textContent = h.label;
+  $('statValue').textContent = h.value;
+  $('statSub').textContent = h.sub;
+  [...$('statDots').children].forEach((d, i) => d.classList.toggle('on', i === index));
+}
+function refreshStats() {
+  statState.items = statHighlights();
+  setStatText(statState.index);
+}
+function showStat(index, announce) {
+  statState.index = index;
+  statState.elapsed = 0;
+  const body = $('statBody');
+  body.classList.add('fade');
+  setTimeout(() => {
+    refreshStats();
+    body.classList.remove('fade');
+  }, reduceSidebarMotion ? 0 : 350);
+  if (announce) {
+    refreshStats();
+    const h = statState.items[index];
+    if (h) $('statLive').textContent = `${h.label}: ${h.value}`;
+  }
+}
+
+function initStats() {
+  const count = statHighlights().length;
+  $('statDots').innerHTML = Array.from({ length: count }, (_, i) => `<i class="${i === 0 ? 'on' : ''}"></i>`).join('');
+  $('statNext').addEventListener('click', () => showStat((statState.index + 1) % count, true));
+  const stats = $('stats');
+  stats.addEventListener('mouseenter', () => { statState.hovered = true; });
+  stats.addEventListener('mouseleave', () => { statState.hovered = false; });
+  $('ringProg').style.strokeDasharray = String(STAT_RING_CIRC);
+  setInterval(() => {
+    if (!statState.hovered) statState.elapsed += STAT_TICK_MS;
+    if (statState.elapsed >= STAT_ROTATE_MS) showStat((statState.index + 1) % count, true);
+    const left = Math.max(0, Math.ceil((STAT_ROTATE_MS - statState.elapsed) / 1000));
+    $('statHint').textContent = statState.hovered ? 'Paused' : `Next in ${left} s`;
+    $('ringProg').style.strokeDashoffset = String(STAT_RING_CIRC * (statState.elapsed / STAT_ROTATE_MS));
+  }, STAT_TICK_MS);
+  initGenreDrag();
+  refreshStats();
 }
 
 /* ---------- events ---------- */
@@ -1326,10 +1583,11 @@ document.querySelectorAll('.layer').forEach((layer) => {
 });
 
 document.querySelectorAll('[data-route]').forEach((b) => b.addEventListener('click', () => navigate(b.dataset.route)));
-document.querySelectorAll('[data-collection]').forEach((b) => b.addEventListener('click', () => {
-  resetLibraryFilters();
-  navigate('games');
-  setGenre(b.dataset.collection);
+buildGenreList();
+initStats();
+document.querySelectorAll('[data-toggle-section]').forEach((b) => b.addEventListener('click', () => {
+  const collapsed = b.closest('.nav-section').classList.toggle('collapsed');
+  b.setAttribute('aria-expanded', String(!collapsed));
 }));
 document.querySelectorAll('[data-layout]').forEach((b) => b.addEventListener('click', () => {
   state.layout = b.dataset.layout;
@@ -1377,6 +1635,85 @@ $('pickExe').addEventListener('click', async () => {
   previewRefresh();
 });
 $('pickPfp').addEventListener('click', () => pickImageInto('pfp'));
+
+/* ---------- extra paths for launcher games ---------- */
+const MAX_EXTRA_PATHS_UI = 5;
+
+function renderExtraPaths() {
+  const list = $('extraPathsList');
+  const launcherDir = $('editPath').value.trim().replace(/[\\/][^\\/]*$/, '');
+  const rows = [];
+  if (launcherDir) {
+    rows.push(`<li class="folder-row"><span class="folder-tile" aria-hidden="true">${icon('folder')}</span>
+      <div class="folder-main"><span class="folder-badge">Launcher folder</span><span class="folder-path">${esc(launcherDir)}</span></div></li>`);
+  }
+  editState.extraPaths.forEach((p, i) => {
+    rows.push(`<li class="folder-row"><span class="folder-tile" aria-hidden="true">${icon('folder')}</span>
+      <div class="folder-main"><span class="folder-badge extra">Extra folder</span><span class="folder-path">${esc(p)}</span></div>
+      <button type="button" class="folder-remove" data-remove="${i}" aria-label="Remove ${esc(p)}">${icon('close')}</button></li>`);
+  });
+  list.innerHTML = rows.length ? rows.join('') : '<li class="folder-empty">No extra folders yet. Add the folder where the game files are.</li>';
+  $('addExtraPath').disabled = editState.extraPaths.length >= MAX_EXTRA_PATHS_UI;
+}
+
+/** The section appears only when the game starts through a launcher. */
+function syncExtraPaths() {
+  $('extraPathsBlock').hidden = !$('editLauncher').checked;
+  renderExtraPaths();
+}
+
+$('editLauncher').addEventListener('change', syncExtraPaths);
+$('editPath').addEventListener('input', renderExtraPaths);
+
+// Swipe left or right on the panel to switch between the background and the profile picture.
+const ADJUST_ORDER = ['bg', 'pfp'];
+function switchAdjust(step) {
+  const available = ADJUST_ORDER.filter((w) => (w === 'bg' ? editState.bgPreview : editState.pfpPreview));
+  if (available.length < 2) return;
+  const next = available[clamp(available.indexOf(editState.adjust) + step, 0, available.length - 1)];
+  if (next === editState.adjust) return;
+  editState.adjust = next;
+  syncAdjustPanel();
+  const panel = $('adjustPanel');
+  panel.classList.remove('slide-left', 'slide-right');
+  void panel.offsetWidth; // restart the slide animation
+  panel.classList.add(step > 0 ? 'slide-left' : 'slide-right');
+}
+let panelSwipe = null;
+$('adjustPanel').addEventListener('pointerdown', (e) => {
+  if (!e.target.closest('input')) panelSwipe = { x: e.clientX, y: e.clientY };
+});
+$('adjustPanel').addEventListener('pointerup', (e) => {
+  if (!panelSwipe) return;
+  const dx = e.clientX - panelSwipe.x;
+  const dy = e.clientY - panelSwipe.y;
+  panelSwipe = null;
+  if (Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy) * 1.5) switchAdjust(dx < 0 ? 1 : -1);
+});
+$('adjustPanel').addEventListener('pointercancel', () => { panelSwipe = null; });
+$('adjustPanel').addEventListener('keydown', (e) => {
+  if (e.target.closest('input')) return; // the zoom slider keeps its own arrow keys
+  if (e.key === 'ArrowLeft') { e.preventDefault(); switchAdjust(-1); }
+  if (e.key === 'ArrowRight') { e.preventDefault(); switchAdjust(1); }
+});
+$('addExtraPath').addEventListener('click', async () => {
+  if (editState.extraPaths.length >= MAX_EXTRA_PATHS_UI) return;
+  const p = await api.pickFolder();
+  if (!p) return;
+  // A whole drive would make every program on it count as the game.
+  if (/^[a-zA-Z]:[\\/]?$/.test(p)) {
+    showToast('A whole drive is too broad. Choose the folder the game uses.');
+    return;
+  }
+  if (!editState.extraPaths.some((x) => x.toLowerCase() === p.toLowerCase())) editState.extraPaths.push(p);
+  renderExtraPaths();
+});
+$('extraPathsList').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-remove]');
+  if (!btn) return;
+  editState.extraPaths.splice(Number(btn.dataset.remove), 1);
+  renderExtraPaths();
+});
 $('pickBg').addEventListener('click', () => pickImageInto('bg'));
 $('clearImages').addEventListener('click', clearImages);
 $('useExeIcon').addEventListener('click', useExeIcon);
@@ -1537,7 +1874,10 @@ api.onPlaytimePhase((info) => {
 
 // Live ticking while a session runs.
 setInterval(() => {
-  if (activeSession) updateSessionUI();
+  if (activeSession) {
+    updateSessionUI();
+    refreshStats();
+  }
 }, 1000);
 
 playIntro();
