@@ -37,10 +37,10 @@ const insideOutline = (x, y) => {
 };
 
 /**
- * Plays the intro inside `container`. `title`, `sub` and `flash` are the overlay elements
- * the timeline fades. Resolves after the 8-second intro. Rejects if WebGL cannot start.
+ * Plays the intro inside `container`. `title`, `sub`, `flash`, `bar` and `barFill` are the overlay
+ * elements the timeline drives. Resolves after the 8-second intro. Rejects if WebGL cannot start.
  */
-function playCrownIntro({ container, title, sub, flash }) {
+function playCrownIntro({ container, title, sub, flash, bar, barFill }) {
   return new Promise((resolve, reject) => {
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let renderer = null;
@@ -236,6 +236,9 @@ function playCrownIntro({ container, title, sub, flash }) {
 
         title.style.opacity = String(prog(t, 6.4, 7.0) * fadeOut);
         sub.style.opacity = String(prog(t, 6.9, 7.5) * fadeOut);
+        // Progress bar under the title: appears with it, fills until the intro ends at 8 s.
+        bar.style.opacity = String(prog(t, 6.4, 7.0) * fadeOut);
+        barFill.style.transform = `scaleX(${prog(t, 6.4, INTRO)})`;
         container.style.opacity = String(prog(t, 0, 0.4) * fadeOut);
       };
 

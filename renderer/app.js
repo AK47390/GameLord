@@ -1288,7 +1288,9 @@ function playIntro() {
     container: $('introScene'),
     title: $('introTitle'),
     sub: $('introSub'),
-    flash: $('introFlash')
+    flash: $('introFlash'),
+    bar: $('introBar'),
+    barFill: $('introBarFill')
   }).then(() => { clearTimeout(timer); hide(); }, fallback);
 }
 
