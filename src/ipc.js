@@ -169,7 +169,17 @@ function registerIpc() {
   });
 
   ipcMain.handle('get-library-problems', () => library.lib.problems.slice());
-  ipcMain.handle('get-thumb-data', (_e, id) => library.thumbDataUrl(byId(id)));
+  // Thumbnail pixels, on demand. One id returns one data URL; a list of ids returns { id: dataUrl }
+  // so a page of cards costs one round trip instead of one per card.
+  ipcMain.handle('get-thumb-data', (_e, ids) => {
+    if (!Array.isArray(ids)) return library.thumbDataUrl(byId(ids));
+    const out = {};
+    for (const id of ids.slice(0, 400)) {
+      const url = library.thumbDataUrl(byId(id));
+      if (url) out[id] = url;
+    }
+    return out;
+  });
   ipcMain.handle('get-game-sessions', (_e, id) => {
     const g = byId(id);
     return g && Array.isArray(g.sessionLog) ? g.sessionLog : [];

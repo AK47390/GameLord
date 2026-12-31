@@ -263,6 +263,12 @@ function pfpMarkup(game) {
   return game.pfpUrl ? imgHtml(game.pfpUrl, 'pfp-img', game.pfpFocus) : '';
 }
 
+/** Re-read the list of game folders the main process could not open (Settings shows it). */
+async function refreshProblems() {
+  try { libraryProblems = await api.getLibraryProblems(); } catch { libraryProblems = []; }
+  renderProblems();
+}
+
 /* ---------- cards ---------- */
 function gameCard(game, index = 0) {
   const fav = Boolean(game.favorite);
@@ -341,32 +347,46 @@ const paletteKey = (game) => `${game.id}:${(game.thumbUrl || '').length}:${(game
 const palettePending = new Set(); // keys whose pixel data is on its way
 
 function applyCardPalettes() {
+  const wanted = [];
   document.querySelectorAll('[data-palette-id]').forEach((el) => {
     const game = games.find((g) => g.id === el.dataset.paletteId);
     if (!game || !game.thumbUrl) return;
     const key = paletteKey(game);
-    const apply = (p) => {
-      if (!p) return;
-      el.style.setProperty('--c1', p[0]);
-      el.style.setProperty('--c2', p[1]);
-      el.style.setProperty('--c3', p[2]);
-    };
-    if (paletteCache.has(key)) return apply(paletteCache.get(key));
-    if (palettePending.has(key)) return;
-    palettePending.add(key);
-    // The pixels are fetched on demand, so the library list itself carries no base64 images.
-    api.getThumbData(game.id).then((dataUrl) => {
-      palettePending.delete(key);
-      if (!dataUrl) return;
+    const known = paletteCache.get(key);
+    if (known) {
+      el.style.setProperty('--c1', known[0]);
+      el.style.setProperty('--c2', known[1]);
+      el.style.setProperty('--c3', known[2]);
+      return;
+    }
+    if (palettePending.has(key) || wanted.some((w) => w.key === key)) return;
+    wanted.push({ id: game.id, key });
+  });
+  if (!wanted.length) return;
+  wanted.forEach((w) => palettePending.add(w.key));
+  // The pixels are fetched on demand, in one round trip for the whole page, so the library list
+  // itself carries no base64 images.
+  Promise.resolve(api.getThumbData(wanted.map((w) => w.id))).then((data) => {
+    const map = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+    for (const w of wanted) {
+      const url = map[w.id];
+      if (!url) { palettePending.delete(w.key); continue; }
       const img = new Image();
       img.onload = () => {
-        const p = extractPalette(img);
-        paletteCache.set(key, p);
-        apply(p);
+        palettePending.delete(w.key);
+        const palette = extractPalette(img);
+        paletteCache.set(w.key, palette);
+        // Apply to whatever cards are on screen now: the grid may have been re-rendered meanwhile.
+        document.querySelectorAll(`[data-palette-id="${CSS.escape(w.id)}"]`).forEach((el) => {
+          el.style.setProperty('--c1', palette[0]);
+          el.style.setProperty('--c2', palette[1]);
+          el.style.setProperty('--c3', palette[2]);
+        });
       };
-      img.src = dataUrl;
-    }).catch(() => palettePending.delete(key));
-  });
+      img.onerror = () => palettePending.delete(w.key);
+      img.src = url;
+    }
+  }).catch(() => wanted.forEach((w) => palettePending.delete(w.key)));
 }
 
 /* ---------- home ---------- */
@@ -522,6 +542,7 @@ async function bulkRemove() {
     state.selected.clear();
     games = await api.getGames();
     refreshViews();
+    refreshProblems();
     showToast(`${list.length} ${list.length === 1 ? 'game' : 'games'} removed`);
   } catch (err) {
     showToast(errorText(err), true);
@@ -1192,7 +1213,9 @@ function sparkline(values) {
 }
 
 function renderSessionList(el, log) {
-  const sessions = [...(log || [])].sort((a, b) => (b.start || 0) - (a.start || 0));
+  const sessions = (log || [])
+    .filter((s) => s && Number.isFinite(Number(s.start)))
+    .sort((a, b) => Number(b.start) - Number(a.start));
   if (!sessions.length) {
     el.innerHTML = `<div class="small-label">SAVED SESSIONS</div>
       <p class="counter-note">No finished sessions yet. A session is saved when the game closes.</p>`;
@@ -1293,7 +1316,7 @@ async function reload() {
   buildGenreList();
   games = await api.getGames();
   activeSession = await api.getActiveSession();
-  try { libraryProblems = await api.getLibraryProblems(); } catch { libraryProblems = []; }
+  await refreshProblems();
   refreshViews();
   if (libraryProblems.length) {
     showToast(`${libraryProblems.length} game ${libraryProblems.length === 1 ? 'folder' : 'folders'} could not be read. See Settings.`, true);
@@ -1393,6 +1416,7 @@ async function removeGame(id) {
   closeLayer('gameLayer');
   games = await api.getGames();
   refreshViews();
+  refreshProblems();
   showToast(`${game.title} removed`);
 }
 
@@ -1757,8 +1781,9 @@ function applyTextSize(value) {
 }
 
 const MONITOR_KEY = 'gamelord.openMonitor';
+/** The monitor is a second window, so it opens by itself only when the user turned that on. */
 function monitorAuto() {
-  try { return localStorage.getItem(MONITOR_KEY) !== '0'; } catch { return true; }
+  try { return localStorage.getItem(MONITOR_KEY) === '1'; } catch { return false; }
 }
 
 async function openSettings() {
@@ -2268,8 +2293,6 @@ $('librarySort').addEventListener('change', (e) => { state.librarySort = e.targe
 $('resetLibraryFilters').addEventListener('click', resetLibraryFilters);
 $('libraryStatus').addEventListener('change', (e) => { state.libraryStatus = e.target.value; renderLibrary(); });
 $('librarySelectToggle').addEventListener('click', toggleSelectMode);
-$('bulkGenre').innerHTML = '<option value="">Set genre…</option>'
-  + genreList().map((g) => `<option value="${esc(g.name)}">${esc(g.name)}</option>`).join('');
 $('bulkGenreApply').addEventListener('click', () => {
   const genre = $('bulkGenre').value;
   if (!genre) { $('bulkGenre').focus(); return; }
@@ -2545,7 +2568,7 @@ $('lockNow').addEventListener('click', () => lockEverything());
 $('manageTags').addEventListener('click', openTagManager);
 $('exportStats').addEventListener('click', async () => {
   try {
-    const r = await api.exportStats(false);
+    const r = await api.exportStats(state.statsUnlocked);
     if (!r.cancelled) showToast(`Playtime exported to ${r.path}`);
   } catch (err) {
     showToast(errorText(err), true);
@@ -2553,7 +2576,7 @@ $('exportStats').addEventListener('click', async () => {
 });
 $('exportStatsJson').addEventListener('click', async () => {
   try {
-    const r = await api.exportStatsJson(false);
+    const r = await api.exportStatsJson(state.statsUnlocked);
     if (!r.cancelled) showToast(`Playtime exported to ${r.path}`);
   } catch (err) {
     showToast(errorText(err), true);
@@ -2663,6 +2686,7 @@ $('importBackup').addEventListener('click', async () => {
     if (r.cancelled) return;
     games = await api.getGames();
     refreshViews();
+    refreshProblems();
     showToast(`${r.imported} ${r.imported === 1 ? 'game' : 'games'} imported`);
   } catch (err) {
     showToast(errorText(err), true);

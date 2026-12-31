@@ -212,8 +212,12 @@ function nextState(s, now, gameRunning) {
   };
 }
 
-/** Add time segments to a game's daily history, splitting sessions at midnight. */
-function recordSession(game, segments) {
+/**
+ * Add time segments to a game's daily history, splitting sessions at midnight.
+ * History is kept in whole seconds, so the part of a second that does not fit is carried over to the
+ * next segment (`carry.ms`): without it, every checkpoint would lose up to a second.
+ */
+function recordSession(game, segments, carry = { ms: 0 }) {
   let added = 0;
   for (const seg of segments) {
     if (!seg || !Number.isFinite(seg.start) || !Number.isFinite(seg.end) || seg.end < seg.start) continue;
@@ -222,7 +226,9 @@ function recordSession(game, segments) {
       const d = new Date(cursor);
       const nextMidnight = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
       const end = Math.min(seg.end, nextMidnight);
-      const secs = Math.floor((end - cursor) / 1000);
+      const ms = (end - cursor) + carry.ms;
+      const secs = Math.floor(ms / 1000);
+      carry.ms = ms - secs * 1000;
       if (secs > 0) {
         const key = dateKey(d);
         game.history[key] = (game.history[key] || 0) + secs;
@@ -324,7 +330,7 @@ function checkpoint() {
   const end = Math.min(now, activeLaunch.lastActive);
   if (end <= activeLaunch.savedUntil) return;
   const game = byId(activeLaunch.id);
-  if (game) recordSession(game, [{ start: activeLaunch.savedUntil, end }]);
+  if (game) recordSession(game, [{ start: activeLaunch.savedUntil, end }], activeLaunch.carry);
   activeLaunch.checkpoints.push(end);
   activeLaunch.savedUntil = end;
 }
@@ -445,6 +451,7 @@ function launch(game) {
     id: game.id,
     start: now,
     savedUntil: now,
+    carry: { ms: 0 }, // sub-second remainder, so no time is lost between checkpoints
     lastActive: now,
     dir: path.dirname(game.installPath),
     exeName: isScript ? null : path.basename(game.installPath),

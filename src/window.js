@@ -108,6 +108,8 @@ function confirmClose() {
   clearTimeout(closeTimer);
   closeTimer = null;
   saveWindowState();
+  // The monitor is its own window: without this it would keep the app alive after the main window is gone.
+  closeMonitor();
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy(); // skips 'close', so no loop
 }
 

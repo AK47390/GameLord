@@ -68,6 +68,19 @@ test('playtime is split at midnight', () => {
   assert.strictEqual(Object.keys(game.history).length, 2);
 });
 
+test('sub-second remainders carry over, so checkpoints lose no playtime', () => {
+  const { library, playtime, tmp } = setup();
+  library.lib.gamesRoot = path.join(tmp, 'Game');
+  fs.mkdirSync(library.lib.gamesRoot);
+  const game = newGame(library, 'Carry');
+  const start = new Date(2026, 11, 25, 10, 0, 0).getTime();
+  const carry = { ms: 0 };
+  // Ten checkpoints of 60.5 s: 605 s in total, which flooring each one would lose 5 s of.
+  for (let i = 1; i <= 10; i++) playtime.recordSession(game, [{ start: start + (i - 1) * 60500, end: start + i * 60500 }], carry);
+  assert.strictEqual(Object.values(game.history).reduce((a, b) => a + b, 0), 605);
+  assert.strictEqual(carry.ms, 0);
+});
+
 test('scan finds game executables and skips installers', () => {
   const { scan, tmp } = setup();
   const root = path.join(tmp, 'Games');
