@@ -2200,3 +2200,269 @@ button.sidebar-label:hover { color: #9fb0c9; }
 @media (prefers-reduced-motion: reduce) {
   .sidebar *, .sidebar *::before, .sidebar *::after { transition-duration: 0s !important; animation: none !important; }
 }
+
+/* ================= Status, selection and bulk actions ================= */
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .6px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.status-pill.playing { color: #a9e6c3; background: #123526; border: 1px solid #235c40; }
+.status-pill.backlog { color: #b9c8e1; background: #1b2536; border: 1px solid #33445e; }
+.status-pill.completed { color: #f1d18c; background: #2a2112; border: 1px solid #6b5230; }
+.status-pill.dropped { color: #f2a3ae; background: #2c1a21; border: 1px solid #5c303b; }
+
+.select-badge {
+  position: absolute;
+  top: 10px;
+  right: 46px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  color: transparent;
+  background: #0d1420cc;
+  border: 2px solid #6b7f9c;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.select-badge .icon { width: 14px; height: 14px; stroke-width: 2.4; }
+.game-card.is-selected { outline: 2px solid var(--gold); outline-offset: 2px; }
+.game-card.is-selected .select-badge { color: #0b0e14; background: var(--gold); border-color: var(--gold); }
+
+.bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  background: #17233a;
+  border: 1px solid #31547e;
+  border-radius: 10px;
+  font-size: 11px;
+}
+.bulk-bar strong { color: #dbe8ff; white-space: nowrap; }
+.bulk-bar input {
+  flex: 1 1 130px;
+  min-width: 110px;
+  padding: 7px 9px;
+  color: var(--text);
+  background: #0e1420;
+  border: 1px solid #2c3a52;
+  border-radius: 8px;
+  font-size: 11px;
+}
+.bulk-bar .secondary-button { padding: 6px 10px; font-size: 10px; }
+#librarySelectToggle { font-size: 10px; }
+
+/* ================= Playtime calendar (heatmap) ================= */
+.heatmap-card {
+  margin-top: 21px;
+  padding: 21px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+}
+.heatmap-scroll { margin-top: 16px; overflow-x: auto; padding-bottom: 4px; }
+#heatmap { min-width: 600px; }
+.heat-months {
+  display: grid;
+  grid-template-columns: repeat(52, 14px);
+  gap: 3px;
+  /* aligns the labels with the grid: the weekday column sits to the left of the cells */
+  padding-left: 28px;
+  margin-bottom: 5px;
+  color: #8093ae;
+  font-size: 9px;
+  line-height: 1;
+}
+.heat-months .heat-month { white-space: nowrap; overflow: visible; }
+.heat-body { display: flex; gap: 6px; }
+.heat-days {
+  display: grid;
+  grid-template-rows: repeat(7, 14px);
+  gap: 3px;
+  align-items: center;
+  padding-right: 2px;
+  color: #8093ae;
+  font-size: 9px;
+  line-height: 1;
+}
+.heat-grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(7, 14px);
+  grid-auto-columns: 14px;
+  gap: 3px;
+}
+.heat-cell { display: block; width: 14px; height: 14px; padding: 0; border: 0; border-radius: 3px; background: #16202f; }
+.heat-legend .heat-cell { display: inline-block; }
+.heat-cell.future { background: transparent; }
+.heat-cell.lvl-0 { background: #16202f; }
+.heat-cell.lvl-1 { background: #1d3557; }
+.heat-cell.lvl-2 { background: #25507f; }
+.heat-cell.lvl-3 { background: #2f6dae; }
+.heat-cell.lvl-4 { background: #4b8fff; }
+.heat-cell.lvl-5 { background: #a9cdff; }
+button.heat-cell { cursor: pointer; }
+button.heat-cell:hover { outline: 2px solid #9fc4ff; outline-offset: 1px; }
+.heat-cell.selected { outline: 2px solid var(--gold); outline-offset: 1px; }
+.heat-cell:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+.heat-legend { display: flex; align-items: center; gap: 4px; color: #8093ae; font-size: 9px; white-space: nowrap; }
+
+/* ================= Sessions in the game detail ================= */
+.detail-sessions { margin-top: 18px; }
+.session-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.session-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 1.1fr) 120px minmax(110px, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid #253147;
+}
+.session-row:last-child { border-bottom: 0; }
+.session-when strong { display: block; font-size: 11px; }
+.session-when span { color: #8fa1bb; font-size: 9px; }
+.session-graph { display: flex; align-items: center; }
+.session-spark { width: 120px; height: 26px; }
+.session-spark polyline { fill: none; stroke: #6ba3f0; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.session-meta { display: flex; flex-direction: column; gap: 1px; color: #8fa1bb; font-size: 9px; }
+.session-time { color: #dbe8ff; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.session-more { margin-top: 8px; }
+
+/* ================= Playtime editor and tag manager ================= */
+.day-tools { display: flex; align-items: center; gap: 8px; flex-shrink: 0; flex-wrap: wrap; }
+.day-add { padding: 6px 10px; font-size: 10px; }
+.day-add .icon { width: 13px; height: 13px; }
+
+.time-card { width: min(470px, 100%); padding: 0; }
+.time-body { padding: 20px 24px 6px; }
+.time-body .field { margin-bottom: 14px; }
+.time-hint { margin: 2px 0 12px; color: #8fa1bb; font-size: 10px; }
+
+.tag-card { width: min(720px, 100%); padding: 0; }
+.tag-body { max-height: 52vh; overflow: auto; padding: 10px 24px; }
+.tag-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 86px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid #243047;
+}
+.tag-row:last-child { border-bottom: 0; }
+.tag-row input, .tag-row select {
+  min-width: 0;
+  padding: 7px 9px;
+  color: var(--text);
+  background: #0e1420;
+  border: 1px solid #2c3a52;
+  border-radius: 8px;
+  font-size: 11px;
+}
+.tag-row .secondary-button { padding: 6px 10px; font-size: 10px; }
+.tag-count { color: #8fa1bb; font-size: 10px; white-space: nowrap; }
+.tag-empty { padding: 18px 0; color: #8fa1bb; font-size: 11px; }
+
+/* ================= Settings additions, sidebar lock, misc ================= */
+.nav-section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.nav-section-head .sidebar-label { margin-bottom: 0; }
+.nav-section-head .text-button { padding: 0 12px 0 0; font-size: 9px; }
+.lock-nav .icon { color: var(--gold); }
+.settings-problem {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  color: #f3c5cc;
+  background: #2a1820;
+  border: 1px solid #5a313c;
+  border-radius: 8px;
+  font-size: 10px;
+  line-height: 1.5;
+}
+.settings-custom-genres { margin-top: 10px; color: #8fa1bb; font-size: 10px; }
+.genre-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 2px 4px 2px 0;
+  padding: 2px 8px;
+  background: #1b2536;
+  border: 1px solid #33445e;
+  border-radius: 999px;
+  font-size: 10px;
+}
+.genre-chip button { padding: 0; color: #9fb2cd; background: none; border: 0; font-size: 11px; line-height: 1; }
+.genre-chip button:hover { color: #fff; }
+.settings-note { margin-top: 8px; color: #7f92ae; font-size: 10px; }
+.shortcut-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.shortcut-list li { display: flex; align-items: center; gap: 8px; color: #b7c8e1; font-size: 10px; }
+.shortcut-list kbd {
+  padding: 2px 6px;
+  color: #dbe8ff;
+  background: #0e1420;
+  border: 1px solid #2c3a52;
+  border-radius: 5px;
+  font-family: inherit;
+  font-size: 9px;
+}
+#editLayer.drag-over .editor { outline: 2px dashed var(--gold); outline-offset: -8px; }
+
+/* ================= Larger text: bumps the smallest sizes for comfortable reading ================= */
+body.text-large .sidebar-label,
+body.text-large .eyebrow,
+body.text-large .hero-label,
+body.text-large .small-label,
+body.text-large .source-badge,
+body.text-large .stat-label,
+body.text-large .segmented button,
+body.text-large .y-axis,
+body.text-large .chart-labels span,
+body.text-large .bar-tooltip,
+body.text-large .counter-status,
+body.text-large .breakdown-game p,
+body.text-large .detail-stats small,
+body.text-large .detail-session-note,
+body.text-large .preview-label,
+body.text-large .quest-badge,
+body.text-large .vault-tag,
+body.text-large .folder-badge,
+body.text-large .mon-stat-label,
+body.text-large .mon-role { font-size: 11px; }
+body.text-large .game-subtitle,
+body.text-large .section-heading p,
+body.text-large .chart-heading p,
+body.text-large .detail-tags,
+body.text-large .detail-path,
+body.text-large .counter-note,
+body.text-large .hero-note,
+body.text-large .activity-caption,
+body.text-large .day-count,
+body.text-large .day-date,
+body.text-large .day-today,
+body.text-large .status-pill,
+body.text-large .session-when span,
+body.text-large .session-meta,
+body.text-large .heat-legend,
+body.text-large .heat-months,
+body.text-large .heat-days,
+body.text-large .field label,
+body.text-large .check-row small,
+body.text-large .media-hint,
+body.text-large .settings-group p,
+body.text-large .settings-path,
+body.text-large .settings-problem,
+body.text-large .settings-note,
+body.text-large .settings-custom-genres,
+body.text-large .time-hint,
+body.text-large .tag-count,
+body.text-large .shortcut-list li,
+body.text-large .library-meta { font-size: 12px; }

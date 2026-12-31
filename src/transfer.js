@@ -77,4 +77,37 @@ function importLibrary(sourceDir) {
   return imported;
 }
 
-module.exports = { exportLibrary, importLibrary, exportStatsCsv };
+/**
+ * The same playtime data as JSON: one object per game with its daily history.
+ * Hidden games are left out unless `includeHidden` is set (the stats unlock).
+ */
+function exportStatsJson(includeHidden) {
+  if (!lib.gamesRoot) throw new Error('The Game folder has not been created yet.');
+  const games = [];
+  for (const game of lib.games) {
+    if (game.hidden && !includeHidden) continue;
+    const history = {};
+    let totalSeconds = 0;
+    for (const [key, value] of Object.entries(game.history || {})) {
+      if (!(value > 0)) continue;
+      const seconds = Math.floor(value);
+      history[key] = seconds;
+      totalSeconds += seconds;
+    }
+    games.push({
+      title: game.title,
+      genre: game.genre,
+      source: game.source,
+      status: game.status || 'none',
+      favorite: Boolean(game.favorite),
+      tags: game.tags || [],
+      added: game.added ? new Date(game.added).toISOString() : null,
+      totalSeconds,
+      history
+    });
+  }
+  games.sort((a, b) => a.title.localeCompare(b.title));
+  return `${JSON.stringify({ exportedAt: new Date().toISOString(), app: 'Game Lord', games }, null, 2)}\n`;
+}
+
+module.exports = { exportLibrary, importLibrary, exportStatsCsv, exportStatsJson };

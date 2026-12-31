@@ -26,13 +26,20 @@ let toastTimer;
 const state = {
   route: routeFromHash(),
   libraryQuery: '', libraryGenre: 'all', librarySource: 'all', librarySort: 'recent', libraryTag: 'all',
+  libraryStatus: 'all',
   layout: 'grid',
   chartDays: 7,        // 7, 30, or 0 for all time
   detailChartDays: 7,
   dayKey: null,        // day shown in the day breakdown; null follows today
+  selectMode: false,   // multi-select in the library
+  selected: new Set(), // ids ticked in select mode
+  showAllSessions: false,
+  sessionLogs: new Map(), // game id -> its saved sessions (fetched when the detail opens)
   vaultUnlocked: false, // lasts until the app closes or the user locks it
   statsUnlocked: false  // shows hidden games in playtime
 };
+let customGenres = [];   // genres the user added, from config.json
+let libraryProblems = []; // game folders that could not be read, from the main process
 
 /* ---------- dates & formatting ---------- */
 function dateKey(date = new Date()) {
@@ -45,6 +52,8 @@ function dayOffset(offset) {
   return d;
 }
 function sourceLabel(source) { return source === 'built-in' ? 'Built-in' : 'Imported'; }
+const STATUS_LABELS = { none: '', playing: 'Playing', backlog: 'Backlog', completed: 'Completed', dropped: 'Dropped' };
+const statusLabel = (status) => STATUS_LABELS[status] || '';
 /** Every duration shows its seconds: 1h 04m 09s, 4m 09s, 9s. */
 function formatDuration(seconds) {
   const total = Math.max(0, Math.floor(seconds));
@@ -75,27 +84,60 @@ function totalSeconds(game) {
   const live = activeSession && activeSession.gameId === game.id ? Math.floor(liveMs() / 1000) : 0;
   return (game.totalSeconds || 0) + live;
 }
+let dayStatsCache = null; // { games, unlocked, seconds: Map, counts: Map }
+
+/** Per-day totals and game counts for the visible games, rebuilt only when the data changes. */
+function dayStats() {
+  if (dayStatsCache && dayStatsCache.games === games && dayStatsCache.unlocked === state.statsUnlocked) {
+    return dayStatsCache;
+  }
+  const seconds = new Map();
+  const counts = new Map();
+  for (const g of statsGames()) {
+    for (const [key, value] of Object.entries(g.history || {})) {
+      if (!(value > 0)) continue;
+      seconds.set(key, (seconds.get(key) || 0) + value);
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+  }
+  dayStatsCache = { games, unlocked: state.statsUnlocked, seconds, counts };
+  return dayStatsCache;
+}
+
+/** Seconds of the running session that count in today's totals (0 when the game is hidden). */
+function liveSecondsToday() {
+  if (!activeSession) return 0;
+  const game = games.find((g) => g.id === activeSession.gameId);
+  if (!game || (game.hidden && !state.statsUnlocked)) return 0;
+  return Math.floor(liveMs() / 1000);
+}
+
 function getSeries(days, gameId = null) {
   const series = [];
   const today = dateKey();
-  const pool = gameId ? games.filter((g) => g.id === gameId) : statsGames();
+  const pool = gameId ? games.filter((g) => g.id === gameId) : null;
+  const stats = gameId ? null : dayStats();
+  const live = liveSecondsToday();
   for (let i = days - 1; i >= 0; i--) {
     const date = dayOffset(-i);
     const key = dateKey(date);
-    let seconds = pool.reduce((t, g) => t + (g.history[key] || 0), 0);
-    if (activeSession && (!gameId || activeSession.gameId === gameId) && key === today) {
-      const live = games.find((g) => g.id === activeSession.gameId);
-      if (live && (state.statsUnlocked || !live.hidden || gameId)) seconds += Math.floor(liveMs() / 1000);
+    let seconds = pool ? pool.reduce((t, g) => t + (g.history[key] || 0), 0) : (stats.seconds.get(key) || 0);
+    if (key === today && activeSession && (!gameId || activeSession.gameId === gameId)) {
+      const liveGame = games.find((g) => g.id === activeSession.gameId);
+      if (liveGame && (state.statsUnlocked || !liveGame.hidden || gameId)) seconds += live;
     }
     series.push({ date, key, seconds });
   }
   return series;
 }
 /** Days the charts cover. "All time" starts from the first played day. */
-function chartRangeDays() {
+function chartRangeDays(gameId = null) {
   if (state.chartDays > 0) return state.chartDays;
+  const pool = gameId ? games.filter((g) => g.id === gameId) : statsGames();
   let first = null;
-  statsGames().forEach((g) => Object.keys(g.history).forEach((k) => { if (!first || k < first) first = k; }));
+  pool.forEach((g) => Object.keys(g.history).forEach((k) => {
+    if (g.history[k] > 0 && (!first || k < first)) first = k;
+  }));
   if (!first) return 7;
   const start = new Date(`${first}T12:00:00`);
   const days = Math.round((dayOffset(0) - start) / 86400000) + 1;
@@ -147,12 +189,13 @@ function lastPlayedLabel(game) {
   const d = new Date(`${key}T12:00:00`);
   return `Last played ${d.toLocaleDateString('en', { month: 'short', day: 'numeric' })}`;
 }
-function matchesFilters(game, query, genre, source, tag = 'all') {
-  const text = `${game.title} ${game.genre} ${sourceLabel(game.source)} ${game.description} ${game.notes} ${game.tags.join(' ')}`.toLowerCase();
+function matchesFilters(game, query, genre, source, tag = 'all', status = 'all') {
+  const text = `${game.title} ${game.genre} ${sourceLabel(game.source)} ${game.description} ${game.notes} ${game.tags.join(' ')} ${statusLabel(game.status)}`.toLowerCase();
   return (!query.trim() || text.includes(query.trim().toLowerCase())) &&
     (genre === 'all' || game.genre === genre) &&
     (source === 'all' || game.source === source) &&
-    (tag === 'all' || game.tags.includes(tag));
+    (tag === 'all' || game.tags.includes(tag)) &&
+    (status === 'all' || (game.status || 'none') === status);
 }
 
 /* ---------- artwork (generated when no background is set) ---------- */
@@ -212,7 +255,7 @@ function imgHtml(src, cls, focus) {
 }
 /* Cover: the background (thumbnail on cards, full size where noted) or the generated artwork. */
 function cover(game, id, cls = 'cover-art', full = false) {
-  const src = full ? game.backgroundUrl : (game.thumbDataUrl || game.backgroundUrl);
+  const src = full ? game.backgroundUrl : (game.thumbUrl || game.backgroundUrl);
   if (src) return imgHtml(src, cls, game.bgFocus);
   return artwork(game.theme, id, cls);
 }
@@ -225,11 +268,14 @@ function gameCard(game, index = 0) {
   const fav = Boolean(game.favorite);
   const id = esc(game.id);
   const title = esc(game.title);
-  const hasBg = Boolean(game.thumbDataUrl);
+  const hasBg = Boolean(game.thumbUrl);
   const known = hasBg ? paletteCache.get(paletteKey(game)) : null;
   const palette = known ? `--c1:${known[0]};--c2:${known[1]};--c3:${known[2]};` : '';
-  const style = ` style="--i:${Math.min(index, 12)};${palette}${hasBg ? `--bg-img:url('${game.thumbDataUrl}')` : ''}"`;
-  return `<article class="game-card ${hasBg ? 'has-bg' : ''}" ${hasBg ? `data-palette-id="${id}"` : ''}${style}>
+  const style = ` style="--i:${Math.min(index, 12)};${palette}${hasBg ? `--bg-img:url('${game.thumbUrl}')` : ''}"`;
+  const selecting = state.selectMode && (state.route === 'games' || state.route === 'favorites');
+  const picked = selecting && state.selected.has(game.id);
+  const status = statusLabel(game.status);
+  return `<article class="game-card ${hasBg ? 'has-bg' : ''} ${picked ? 'is-selected' : ''}" data-card-id="${id}" ${hasBg ? `data-palette-id="${id}"` : ''}${style}>
     <button type="button" class="cover-button" data-details="${id}" aria-label="Open ${title}">
       <div class="game-cover">
         ${cover(game, `cover-${game.id}`)}
@@ -237,6 +283,7 @@ function gameCard(game, index = 0) {
         ${game.pfpUrl ? `<span class="cover-pfp">${pfpMarkup(game)}</span>` : ''}
       </div>
     </button>
+    ${selecting ? `<span class="select-badge" aria-hidden="true">${icon('check')}</span>` : ''}
     <button type="button" class="favorite-button ${fav ? 'is-favorite' : ''}" data-favorite="${id}"
       aria-pressed="${fav}" aria-label="${fav ? 'Remove' : 'Add'} ${title} ${fav ? 'from' : 'to'} favorites">${icon('heart')}</button>
     <div class="game-info">
@@ -246,6 +293,7 @@ function gameCard(game, index = 0) {
       </div>
       <p class="game-subtitle">${esc(game.genre)} · ${lastPlayedLabel(game)}</p>
       <div class="game-meta">
+        ${status ? `<span class="status-pill ${esc(game.status)}">${esc(status)}</span>` : ''}
         <span class="game-time">${icon('clock')}<span data-game-total="${id}">${formatDuration(totalSeconds(game))}</span></span>
       </div>
     </div>
@@ -289,13 +337,13 @@ function extractPalette(img) {
   return picked.map((p) => `rgb(${p.color.map(Math.round).join(',')})`);
 }
 
-const paletteKey = (game) => `${game.id}:${game.thumbDataUrl.length}:${game.thumbDataUrl.slice(-32)}`;
+const paletteKey = (game) => `${game.id}:${(game.thumbUrl || '').length}:${(game.thumbUrl || '').slice(-32)}`;
+const palettePending = new Set(); // keys whose pixel data is on its way
 
 function applyCardPalettes() {
   document.querySelectorAll('[data-palette-id]').forEach((el) => {
     const game = games.find((g) => g.id === el.dataset.paletteId);
-    if (!game || !game.thumbDataUrl) return;
-    const url = game.thumbDataUrl;
+    if (!game || !game.thumbUrl) return;
     const key = paletteKey(game);
     const apply = (p) => {
       if (!p) return;
@@ -304,13 +352,20 @@ function applyCardPalettes() {
       el.style.setProperty('--c3', p[2]);
     };
     if (paletteCache.has(key)) return apply(paletteCache.get(key));
-    const img = new Image();
-    img.onload = () => {
-      const p = extractPalette(img);
-      paletteCache.set(key, p);
-      apply(p);
-    };
-    img.src = url;
+    if (palettePending.has(key)) return;
+    palettePending.add(key);
+    // The pixels are fetched on demand, so the library list itself carries no base64 images.
+    api.getThumbData(game.id).then((dataUrl) => {
+      palettePending.delete(key);
+      if (!dataUrl) return;
+      const img = new Image();
+      img.onload = () => {
+        const p = extractPalette(img);
+        paletteCache.set(key, p);
+        apply(p);
+      };
+      img.src = dataUrl;
+    }).catch(() => palettePending.delete(key));
   });
 }
 
@@ -319,7 +374,13 @@ function renderHome() {
   const visible = visibleGames();
   const recent = [...visible].sort((a, b) => b.added - a.added).slice(0, 3);
   const favorites = favoriteGames().sort((a, b) => b.added - a.added);
+  const recentPlayed = [...visible]
+    .filter((g) => lastPlayedKey(g))
+    .sort((a, b) => lastPlayedKey(b).localeCompare(lastPlayedKey(a)))
+    .slice(0, 3);
 
+  $('recentPlayedGames').innerHTML = recentPlayed.map(gameCard).join('');
+  $('recentPlayedSection').hidden = recentPlayed.length === 0;
   $('recentGames').innerHTML = recent.map(gameCard).join('');
   $('favoriteGames').innerHTML = favorites.map(gameCard).join('');
   $('recentSection').hidden = recent.length === 0;
@@ -379,7 +440,7 @@ function setGenre(genre) {
 
 function renderLibrary() {
   let list = visibleGames().filter((g) => state.route !== 'favorites' || g.favorite);
-  list = list.filter((g) => matchesFilters(g, state.libraryQuery, state.libraryGenre, state.librarySource, state.libraryTag));
+  list = list.filter((g) => matchesFilters(g, state.libraryQuery, state.libraryGenre, state.librarySource, state.libraryTag, state.libraryStatus));
   sortedLibrary(list);
 
   const grid = $('libraryGames');
@@ -396,6 +457,7 @@ function renderLibrary() {
   applyCardPalettes();
   $('libraryResultCount').textContent = `${list.length} ${list.length === 1 ? 'game' : 'games'}`;
   $('libraryEmpty').hidden = list.length > 0;
+  syncBulkBar();
 
   const noFavorites = state.route === 'favorites' && favoriteGames().length === 0;
   const noGames = visibleGames().length === 0;
@@ -412,6 +474,60 @@ function renderLibrary() {
   });
 }
 
+/* ---------- multi-select and bulk actions ---------- */
+function syncBulkBar() {
+  const on = state.selectMode && (state.route === 'games' || state.route === 'favorites');
+  $('bulkBar').hidden = !on;
+  $('librarySelectToggle').textContent = state.selectMode ? 'Done selecting' : 'Select games';
+  $('librarySelectToggle').setAttribute('aria-pressed', String(state.selectMode));
+  if (on) $('bulkCount').textContent = `${state.selected.size} selected`;
+}
+function toggleSelectMode() {
+  state.selectMode = !state.selectMode;
+  state.selected.clear();
+  renderLibrary();
+}
+function toggleCardSelected(id) {
+  if (!state.selectMode) return;
+  if (state.selected.has(id)) state.selected.delete(id); else state.selected.add(id);
+  renderLibrary();
+}
+const selectedGames = () => games.filter((g) => state.selected.has(g.id));
+
+async function bulkUpdate(fieldsFor, done) {
+  const list = selectedGames();
+  if (!list.length) return;
+  try {
+    for (const game of list) await api.updateGame(game.id, fieldsFor(game));
+    games = await api.getGames();
+    state.selected = new Set([...state.selected].filter((id) => games.some((g) => g.id === id)));
+    refreshViews();
+    showToast(done(list.length));
+  } catch (err) {
+    showToast(errorText(err), true);
+  }
+}
+
+async function bulkRemove() {
+  const list = selectedGames();
+  if (!list.length) return;
+  const ok = await confirmDialog({
+    title: `Remove ${list.length} ${list.length === 1 ? 'game' : 'games'}?`,
+    text: 'Their folders in the Game folder, including pictures and playtime history, will be deleted. This cannot be undone.',
+    okLabel: 'Remove'
+  });
+  if (!ok) return;
+  try {
+    for (const game of list) await api.removeGame(game.id);
+    state.selected.clear();
+    games = await api.getGames();
+    refreshViews();
+    showToast(`${list.length} ${list.length === 1 ? 'game' : 'games'} removed`);
+  } catch (err) {
+    showToast(errorText(err), true);
+  }
+}
+
 function renderVault() {
   const list = sortedLibrary(vaultGames());
   $('vaultGames').innerHTML = list.map(gameCard).join('');
@@ -423,7 +539,7 @@ function renderVault() {
 function renderChart(containerId, options = {}) {
   const container = $(containerId);
   if (!container) return;
-  const days = options.days || 7;
+  const days = options.days || chartRangeDays(options.gameId || null);
   const series = getSeries(days, options.gameId || null);
   const maximum = Math.max(1800, ...series.map((d) => d.seconds));
   const roundedMax = Math.ceil(maximum / 1800) * 1800;
@@ -526,6 +642,65 @@ function renderTimeline() {
   </svg>`;
 }
 
+/* Playtime calendar: one cell per day for the last 52 weeks, shaded by how long was played. */
+const HEAT_WEEKS = 52;
+const heatLevel = (seconds) => (!seconds ? 0 : seconds < 1800 ? 1 : seconds < 3600 ? 2 : seconds < 7200 ? 3 : seconds < 14400 ? 4 : 5);
+const heatDayName = new Intl.DateTimeFormat('en', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+const heatLabel = (date, seconds, played) => `${heatDayName.format(date)}: ${formatDuration(seconds)}`
+  + (played ? `, ${played} ${played === 1 ? 'game' : 'games'}` : '');
+
+function renderHeatmap() {
+  const container = $('heatmap');
+  if (!container) return;
+  const today = dateKey();
+  const stats = dayStats();
+  const live = liveSecondsToday();
+  const todayDate = new Date(`${today}T12:00:00`);
+  // Weeks start on Monday; the last column is the current week.
+  const daysFromMonday = (todayDate.getDay() + 6) % 7;
+  const lastMonday = new Date(todayDate);
+  lastMonday.setDate(todayDate.getDate() - daysFromMonday);
+  const firstMonday = new Date(lastMonday);
+  firstMonday.setDate(lastMonday.getDate() - (HEAT_WEEKS - 1) * 7);
+
+  const cells = [];
+  const months = [];
+  let lastMonth = -1;
+  const monthName = new Intl.DateTimeFormat('en', { month: 'short' });
+  for (let w = 0; w < HEAT_WEEKS; w++) {
+    const weekStart = new Date(firstMonday);
+    weekStart.setDate(firstMonday.getDate() + w * 7);
+    if (w === 0 || weekStart.getMonth() !== lastMonth) {
+      months.push(`<span class="heat-month" style="grid-column:${w + 1}">${monthName.format(weekStart)}</span>`);
+      lastMonth = weekStart.getMonth();
+    }
+    for (let d = 0; d < 7; d++) {
+      const day = new Date(weekStart);
+      day.setDate(weekStart.getDate() + d);
+      const key = dateKey(day);
+      if (key > today) {
+        cells.push('<span class="heat-cell future" aria-hidden="true"></span>');
+        continue;
+      }
+      const seconds = (stats.seconds.get(key) || 0) + (key === today ? live : 0);
+      const played = (stats.counts.get(key) || 0) + (key === today && live ? 1 : 0);
+      const label = heatLabel(day, seconds, played);
+      const picked = key === currentDayKey();
+      cells.push(`<button type="button" class="heat-cell lvl-${heatLevel(seconds)} ${picked ? 'selected' : ''}" data-day-key="${key}" data-heat="${key}"
+        tabindex="-1" title="${esc(label)}" aria-label="${esc(label)}" aria-pressed="${picked}"></button>`);
+    }
+  }
+
+  container.innerHTML = `<div class="heat-months" aria-hidden="true">${months.join('')}</div>
+    <div class="heat-body">
+      <div class="heat-days" aria-hidden="true"><span>Mon</span><span></span><span>Wed</span><span></span><span>Fri</span><span></span><span>Sun</span></div>
+      <div class="heat-grid">${cells.join('')}</div>
+    </div>`;
+  // One tab stop for the whole calendar: the selected day, or today, or the first day.
+  const start = container.querySelector(`[data-heat="${currentDayKey()}"]`) || container.querySelector('[data-heat]');
+  if (start) start.tabIndex = 0;
+}
+
 /* ---------- playtime page ---------- */
 function renderQuestLog() {
   const el = $('counterCard');
@@ -623,15 +798,28 @@ function markSelectedDay() {
   document.querySelectorAll('#playtimePage [data-day-key]').forEach((el) => {
     const on = el.dataset.dayKey === key;
     el.classList.toggle('selected', on);
-    const button = el.matches('[role="button"]') ? el : el.querySelector('[role="button"]');
+    const button = el.matches('button, [role="button"]') ? el : el.querySelector('button, [role="button"]');
     if (button) button.setAttribute('aria-pressed', String(on));
   });
 }
 
 /** While a session runs, refresh today's numbers in place so nothing loses focus or hover. */
 function updateDayLive() {
+  const today = dateKey();
+  // The calendar's last cell follows the running session too.
+  const cell = document.querySelector(`#heatmap [data-heat="${today}"]`);
+  if (cell) {
+    const stats = dayStats();
+    const live = liveSecondsToday();
+    const seconds = (stats.seconds.get(today) || 0) + live;
+    const played = (stats.counts.get(today) || 0) + (live ? 1 : 0);
+    const label = heatLabel(new Date(`${today}T12:00:00`), seconds, played);
+    cell.className = `heat-cell lvl-${heatLevel(seconds)}${today === currentDayKey() ? ' selected' : ''}`;
+    cell.setAttribute('title', label);
+    cell.setAttribute('aria-label', label);
+  }
   const key = currentDayKey();
-  if (key !== dateKey()) return; // only today's numbers move while a game runs
+  if (key !== today) return; // only today's numbers move while a game runs
   const breakdown = dayBreakdown(key);
   const shown = new Map([...document.querySelectorAll('#dayRows [data-day-total]')].map((el) => [el.dataset.dayTotal, el]));
   if (shown.size !== breakdown.rows.length) { renderDayCard(); return; }
@@ -680,6 +868,64 @@ function shiftDay(delta) {
   selectDay(next);
 }
 
+/* ---------- playtime editor: add, change or clear one day for one game ---------- */
+function fillTimeFields() {
+  const game = games.find((g) => g.id === $('timeGame').value);
+  const key = $('timeDate').value;
+  const seconds = game && /^\d{4}-\d{2}-\d{2}$/.test(key) ? (game.history[key] || 0) : 0;
+  $('timeHours').value = String(Math.floor(seconds / 3600));
+  $('timeMinutes').value = String(Math.floor((seconds % 3600) / 60));
+  $('timeHint').textContent = seconds > 0
+    ? `Recorded for this day: ${formatDuration(seconds)}. Saving replaces it.`
+    : 'Nothing recorded for this day yet.';
+  $('timeClear').hidden = !(seconds > 0);
+}
+
+function openTimeEditor({ gameId = null, key = null } = {}) {
+  const list = statsGames();
+  if (!list.length) {
+    showToast('Add a game first.', true);
+    return;
+  }
+  const sorted = list.slice().sort((a, b) => a.title.localeCompare(b.title));
+  $('timeGame').innerHTML = sorted.map((g) => `<option value="${esc(g.id)}">${esc(g.title)}${g.hidden ? ' (Vault)' : ''}</option>`).join('');
+  const fallback = list.slice().sort((a, b) => totalSeconds(b) - totalSeconds(a))[0];
+  const chosen = gameId && list.some((g) => g.id === gameId) ? gameId : (fallback ? fallback.id : list[0].id);
+  $('timeGame').value = chosen;
+  const day = key || currentDayKey();
+  $('timeDate').max = dateKey();
+  $('timeDate').value = day;
+  $('timeError').hidden = true;
+  $('timeTitle').textContent = 'Add or edit playtime';
+  fillTimeFields();
+  openLayer('timeLayer');
+}
+
+async function saveDayPlaytime(seconds) {
+  const id = $('timeGame').value;
+  const key = $('timeDate').value;
+  if (!id || !/^\d{4}-\d{2}-\d{2}$/.test(key)) return;
+  try {
+    await api.setDayPlaytime(id, key, seconds);
+    closeLayer('timeLayer');
+    const today = dateKey();
+    state.dayKey = key >= today ? null : key; // show the day that was just edited
+    games = await api.getGames();
+    refreshViews();
+    showToast(seconds > 0 ? `Playtime saved: ${formatDuration(seconds)}` : 'Playtime cleared for that day');
+  } catch (err) {
+    $('timeError').textContent = errorText(err);
+    $('timeError').hidden = false;
+  }
+}
+
+function submitTime(event) {
+  event.preventDefault();
+  const hours = clamp(Math.round(Number($('timeHours').value) || 0), 0, 24);
+  const minutes = clamp(Math.round(Number($('timeMinutes').value) || 0), 0, 59);
+  saveDayPlaytime(hours * 3600 + minutes * 60);
+}
+
 function renderStatsToolbar() {
   const hidden = vaultGames().length;
   $('statsScope').textContent = state.statsUnlocked
@@ -717,6 +963,7 @@ function renderPlaytime() {
   document.querySelectorAll('[data-chart-days]').forEach((b) =>
     b.classList.toggle('active', Number(b.dataset.chartDays) === state.chartDays));
   renderDayCard();
+  renderHeatmap();
   renderQuestLog();
   renderBreakdown();
 }
@@ -736,6 +983,7 @@ function routeFromHash() {
 }
 
 function renderTagNav() {
+  syncGenreOptions();
   document.querySelectorAll('[data-genre-count]').forEach((el) => {
     el.textContent = String(visibleGames().filter((g) => g.genre === el.dataset.genreCount).length);
   });
@@ -770,6 +1018,8 @@ function renderRoute() {
   $('favoriteCount').textContent = favoriteGames().length;
   $('vaultCount').hidden = !state.vaultUnlocked;
   $('vaultCount').textContent = vaultGames().length;
+  $('lockNow').hidden = !(state.vaultUnlocked || state.statsUnlocked);
+  $('libraryStatus').value = state.libraryStatus;
 
   document.querySelectorAll('[data-route]').forEach((b) => {
     const active = b.dataset.route === state.route;
@@ -905,17 +1155,78 @@ function renderGameDetail(id) {
         <div class="segmented" aria-label="Game chart period">
           <button type="button" class="${state.detailChartDays === 7 ? 'active' : ''}" data-detail-chart-days="7">7 days</button>
           <button type="button" class="${state.detailChartDays === 30 ? 'active' : ''}" data-detail-chart-days="30">30 days</button>
+          <button type="button" class="${state.detailChartDays === 0 ? 'active' : ''}" data-detail-chart-days="0">All time</button>
         </div>
       </div>
       <div id="detailChart"></div>
+      <section class="detail-sessions" id="detailSessions" aria-label="Saved sessions"></section>
       <div class="detail-actions">
         <button type="button" class="secondary-button" data-edit="${esc(game.id)}">${icon('edit')} Edit</button>
         <button type="button" class="secondary-button" data-favorite="${esc(game.id)}">${icon('heart')} ${game.favorite ? 'Unfavorite' : 'Favorite'}</button>
+        <button type="button" class="secondary-button" data-time-game="${esc(game.id)}">${icon('clock')} Adjust playtime</button>
         ${game.source === 'imported' ? `<button type="button" class="secondary-button danger" data-remove="${esc(game.id)}">${icon('trash')} Remove</button>` : ''}
         <button type="button" class="primary-button" data-launch="${esc(game.id)}" ${hasExe ? '' : 'disabled style="opacity:.5"'}>${icon('play')} Play</button>
       </div>
     </div>`;
   renderChart('detailChart', { days: state.detailChartDays, gameId: id });
+  renderSessions(id);
+}
+
+/* ---------- saved sessions (from the main process, loaded when the detail opens) ---------- */
+const formatMemory = (mb) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`);
+
+function sparkline(values) {
+  if (!values.length) return '<svg class="session-spark" viewBox="0 0 120 26" aria-hidden="true"></svg>';
+  const top = Math.max(100, ...values);
+  const points = values
+    .map((v, i) => `${values.length === 1 ? 60 : ((i / (values.length - 1)) * 120).toFixed(1)},${(26 - (Math.min(v, top) / top) * 26).toFixed(1)}`)
+    .join(' ');
+  return `<svg class="session-spark" viewBox="0 0 120 26" preserveAspectRatio="none" aria-hidden="true"><polyline points="${points}"/></svg>`;
+}
+
+function renderSessionList(el, log) {
+  const sessions = [...(log || [])].sort((a, b) => (b.start || 0) - (a.start || 0));
+  if (!sessions.length) {
+    el.innerHTML = `<div class="small-label">SAVED SESSIONS</div>
+      <p class="counter-note">No finished sessions yet. A session is saved when the game closes.</p>`;
+    return;
+  }
+  const shown = state.showAllSessions ? sessions : sessions.slice(0, 8);
+  const rows = shown.map((s) => {
+    const start = new Date(s.start || 0);
+    const end = new Date(s.end || s.start || 0);
+    const secs = Math.max(0, Math.round(((s.end || s.start || 0) - (s.start || 0)) / 1000));
+    const minutes = Array.isArray(s.minutes) ? s.minutes : [];
+    const avg = minutes.length ? minutes.reduce((t, m) => t + (Number(m.avgCpu) || 0), 0) / minutes.length : 0;
+    const peakMem = minutes.reduce((t, m) => Math.max(t, Number(m.peakMemMB) || 0), 0);
+    const time = (d) => d.toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' });
+    return `<li class="session-row">
+      <div class="session-when"><strong>${esc(start.toLocaleDateString('en', { month: 'short', day: 'numeric', year: 'numeric' }))}</strong>
+        <span>${esc(time(start))} – ${esc(time(end))}</span></div>
+      <div class="session-graph">${sparkline(minutes.map((m) => Number(m.avgCpu) || 0))}</div>
+      <div class="session-meta"><span>${minutes.length ? `avg ${avg.toFixed(0)}% CPU` : 'no CPU samples'}</span>
+        <span>${peakMem ? `peak ${formatMemory(peakMem)}` : ''}</span></div>
+      <span class="session-time">${formatDuration(secs)}</span>
+    </li>`;
+  }).join('');
+  const more = sessions.length > 8
+    ? `<button type="button" class="text-button session-more" data-sessions-more>${state.showAllSessions ? 'Show fewer' : `Show all ${sessions.length} sessions`}</button>`
+    : '';
+  el.innerHTML = `<div class="small-label">SAVED SESSIONS</div>
+    <ol class="session-list">${rows}</ol>${more}
+    <p class="counter-note">Per-minute CPU and memory are kept for the last 40 sessions.</p>`;
+}
+
+async function renderSessions(id) {
+  const el = $('detailSessions');
+  if (!el) return;
+  let log = state.sessionLogs.get(id);
+  if (!log) {
+    try { log = await api.getGameSessions(id); } catch { log = []; }
+    state.sessionLogs.set(id, log || []);
+  }
+  if (currentGameId !== id || !el.isConnected) return;
+  renderSessionList(el, log || []);
 }
 
 function openDetails(id) {
@@ -971,9 +1282,15 @@ async function reload() {
     return;
   }
   closeLayer('setupLayer');
+  try { customGenres = await api.getCustomGenres(); } catch { customGenres = []; }
+  buildGenreList();
   games = await api.getGames();
   activeSession = await api.getActiveSession();
+  try { libraryProblems = await api.getLibraryProblems(); } catch { libraryProblems = []; }
   refreshViews();
+  if (libraryProblems.length) {
+    showToast(`${libraryProblems.length} game ${libraryProblems.length === 1 ? 'folder' : 'folders'} could not be read. See Settings.`, true);
+  }
 }
 
 async function chooseGamesLocation() {
@@ -1031,12 +1348,16 @@ async function launch(id) {
   closeLayer('gameLayer');
   refreshViews();
   showToast(`${game.title} launched. The quest log is recording.`);
+  if (monitorAuto()) {
+    try { await api.openMonitor(); } catch { /* the monitor is optional */ }
+  }
 }
 
 /* ---------- confirm ---------- */
 let confirmResolve = null;
 
 function confirmDialog({ title, text, okLabel }) {
+  if (confirmResolve) settleConfirm(false); // one question at a time
   $('confirmTitle').textContent = title;
   $('confirmText').textContent = text;
   $('confirmOk').textContent = okLabel;
@@ -1214,11 +1535,16 @@ function openEditor(mode, id = null) {
 
   const game = mode === 'edit' ? games.find((g) => g.id === id) : null;
   $('editForm').reset();
+  syncGenreOptions();
   $('editEyebrow').textContent = mode === 'edit' ? 'Game settings' : 'Expand the archive';
   $('editTitle').textContent = mode === 'edit' ? `Edit ${game ? game.title : 'game'}` : 'Add a game';
   $('editSubmitText').textContent = mode === 'edit' ? 'Save changes' : 'Add game';
   $('editName').value = game ? game.title : '';
   $('editGenre').value = game ? game.genre : 'RPG';
+  if (!$('editGenre').value) $('editGenre').value = 'Adventure';
+  $('editNewGenre').value = '';
+  syncNewGenre();
+  $('editStatus').value = game ? (game.status || 'none') : 'none';
   $('editTheme').value = game ? game.theme : 'neon';
   $('editPath').value = game ? game.installPath : '';
   $('editDescription').value = game ? game.description : '';
@@ -1319,9 +1645,30 @@ async function submitEditor(event) {
     $('editName').reportValidity();
     return;
   }
+  // "+ New genre…" in the select turns into a real custom genre before the game is saved.
+  let genre = $('editGenre').value;
+  if (genre === '__new') {
+    const typed = $('editNewGenre').value.trim();
+    if (!typed) {
+      $('editNewGenre').focus();
+      showToast('Type a name for the new genre.', true);
+      return;
+    }
+    try {
+      const list = await api.setCustomGenres([...customGenres, typed]);
+      customGenres = list;
+      buildGenreList();
+      genre = list.find((g) => g.toLowerCase() === typed.toLowerCase()) || typed;
+      renderCustomGenres();
+    } catch (err) {
+      showToast(errorText(err), true);
+      return;
+    }
+  }
   const fields = {
     title,
-    genre: $('editGenre').value,
+    genre,
+    status: $('editStatus').value,
     theme: $('editTheme').value,
     installPath: $('editPath').value.trim(),
     description: $('editDescription').value.trim(),
@@ -1343,6 +1690,12 @@ async function submitEditor(event) {
       });
       closeLayer('editLayer');
       games = await api.getGames();
+      if (created.duplicate) {
+        refreshViews();
+        showToast(`“${created.game.title}” is already in your library`);
+        if (!created.game.hidden) openDetails(created.game.id);
+        return;
+      }
       navigate(created.hidden ? 'vault' : 'games');
       showToast(created.hidden ? `${created.title} is hidden in the Vault` : `${created.title} added to your Game folder`);
     } else {
@@ -1360,10 +1713,93 @@ async function submitEditor(event) {
 }
 
 /* ---------- settings ---------- */
+function renderProblems() {
+  const el = $('settingsProblems');
+  el.hidden = libraryProblems.length === 0;
+  el.textContent = libraryProblems.length
+    ? `${libraryProblems.length} game ${libraryProblems.length === 1 ? 'folder' : 'folders'} could not be read: `
+      + libraryProblems.map((p) => `${p.folder} (${p.reason})`).join('; ')
+    : '';
+}
+
+function renderCustomGenres() {
+  $('customGenresWrap').hidden = customGenres.length === 0;
+  $('customGenresList').innerHTML = customGenres
+    .map((g) => `<span class="genre-chip">${esc(g)}<button type="button" data-genre-remove="${esc(g)}" aria-label="Remove genre ${esc(g)}">×</button></span>`)
+    .join('');
+}
+
+async function removeCustomGenre(name) {
+  try {
+    customGenres = await api.setCustomGenres(customGenres.filter((g) => g !== name));
+    buildGenreList();
+    renderCustomGenres();
+    refreshViews();
+    showToast(`Genre “${name}” removed`);
+  } catch (err) {
+    showToast(errorText(err), true);
+  }
+}
+
+const TEXT_SIZE_KEY = 'gamelord.textSize';
+function applyTextSize(value) {
+  const large = value === 'large';
+  document.body.classList.toggle('text-large', large);
+  try { localStorage.setItem(TEXT_SIZE_KEY, large ? 'large' : 'standard'); } catch { /* session only */ }
+  if ($('textSize')) $('textSize').value = large ? 'large' : 'standard';
+}
+
+const MONITOR_KEY = 'gamelord.openMonitor';
+function monitorAuto() {
+  try { return localStorage.getItem(MONITOR_KEY) !== '0'; } catch { return true; }
+}
+
 async function openSettings() {
   $('settingsFolder').textContent = (await api.getGamesFolder()) || 'No Game folder yet';
+  renderProblems();
+  renderCustomGenres();
+  applyTextSize((() => { try { return localStorage.getItem(TEXT_SIZE_KEY) || 'standard'; } catch { return 'standard'; } })());
+  $('monitorAuto').checked = monitorAuto();
   $('openSettings').classList.add('active');
   openLayer('settingsLayer');
+}
+
+/* ---------- tag manager: rename, delete, merge ---------- */
+function tagCounts() {
+  const counts = new Map();
+  games.forEach((g) => g.tags.forEach((t) => counts.set(t, (counts.get(t) || 0) + 1)));
+  return counts;
+}
+
+function renderTagManager() {
+  const counts = tagCounts();
+  const tags = [...counts.keys()].sort((a, b) => a.localeCompare(b));
+  $('tagList').innerHTML = tags.length ? tags.map((tag) => {
+    const others = tags.filter((t) => t !== tag);
+    const n = counts.get(tag);
+    return `<div class="tag-row" data-tag-row="${esc(tag)}">
+      <input class="tag-rename" value="${esc(tag)}" maxlength="24" aria-label="New name for ${esc(tag)}">
+      <span class="tag-count">${n} ${n === 1 ? 'game' : 'games'}</span>
+      <select class="tag-merge" aria-label="Merge ${esc(tag)} into another tag">
+        <option value="">Merge into…</option>
+        ${others.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}
+      </select>
+      <button type="button" class="secondary-button" data-tag-rename="${esc(tag)}">Rename</button>
+      <button type="button" class="secondary-button danger" data-tag-delete="${esc(tag)}">Delete</button>
+    </div>`;
+  }).join('') : '<p class="tag-empty">No tags yet. Add tags in a game’s editor, or in bulk from the library.</p>';
+}
+
+function openTagManager() {
+  renderTagManager();
+  openLayer('tagLayer');
+}
+
+async function afterTagChange(message) {
+  games = await api.getGames();
+  renderTagManager();
+  refreshViews();
+  showToast(message);
 }
 
 /* ---------- folder scan: review, then approve ---------- */
@@ -1383,11 +1819,11 @@ function renderScanList() {
     list.innerHTML = scanCandidates.map((c) => `<div class="scan-row" data-idx="${c.id}">
       <input type="checkbox" ${c.selected ? 'checked' : ''} aria-label="Add ${esc(c.title)}">
       <div class="scan-main">
-        <input class="scan-title" value="${esc(c.title)}" maxlength="80" aria-label="Game name">
+        <input class="scan-title" value="${esc(c.title)}" maxlength="80" aria-label="Name for ${esc(c.path)}">
         <p class="scan-path">${esc(c.path)}</p>
       </div>
-      <select aria-label="Genre">${['RPG', 'Action', 'Adventure', 'Strategy', 'Racing', 'Visual Novel']
-        .map((g) => `<option ${g === c.genre ? 'selected' : ''}>${g}</option>`).join('')}</select>
+      <select aria-label="Genre for ${esc(c.title)}">${genreList()
+        .map((g) => `<option value="${esc(g.name)}" ${g.name === c.genre ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>
     </div>`).join('');
   }
   updateScanCount();
@@ -1456,14 +1892,56 @@ function playIntro() {
 }
 
 /* ---------- sidebar: genre order (drag or arrow keys), playtime highlights ---------- */
-const GENRES = [
-  { name: 'RPG', dot: 'gold-dot' },
-  { name: 'Action', dot: 'red-dot' },
-  { name: 'Adventure', dot: 'blue-dot-solid' },
-  { name: 'Strategy', dot: 'gold-dot' },
-  { name: 'Racing', dot: 'red-dot' },
-  { name: 'Visual Novel', dot: 'violet-dot' }
-];
+const GENRE_DOTS = ['gold-dot', 'red-dot', 'blue-dot-solid', 'violet-dot'];
+
+/** Built-in genres plus the ones the user added from the editor. */
+function genreList() {
+  const base = [
+    { name: 'RPG', dot: 'gold-dot' },
+    { name: 'Action', dot: 'red-dot' },
+    { name: 'Adventure', dot: 'blue-dot-solid' },
+    { name: 'Strategy', dot: 'gold-dot' },
+    { name: 'Racing', dot: 'red-dot' },
+    { name: 'Visual Novel', dot: 'violet-dot' }
+  ];
+  return [...base, ...customGenres.map((name, i) => ({ name, dot: GENRE_DOTS[(base.length + i) % GENRE_DOTS.length] }))];
+}
+
+/** Fill the library filter and the editor's genre select with every known genre. */
+function syncGenreOptions() {
+  const list = genreList();
+  const select = $('libraryGenre');
+  if (select) {
+    const current = state.libraryGenre;
+    if (current !== 'all' && !list.some((g) => g.name === current)) state.libraryGenre = 'all';
+    select.innerHTML = '<option value="all">All genres</option>'
+      + list.map((g) => `<option value="${esc(g.name)}">${esc(g.name)}</option>`).join('');
+    select.value = state.libraryGenre;
+  }
+  const edit = $('editGenre');
+  if (edit) {
+    const value = edit.value;
+    edit.innerHTML = list.map((g) => `<option value="${esc(g.name)}">${esc(g.name)}</option>`).join('')
+      + '<option value="__new">+ New genre…</option>';
+    if (value === '__new' || list.some((g) => g.name === value)) edit.value = value;
+    else edit.value = 'Adventure';
+    syncNewGenre();
+  }
+  const bulk = $('bulkGenre');
+  if (bulk) {
+    const value = bulk.value;
+    bulk.innerHTML = '<option value="">Set genre…</option>'
+      + list.map((g) => `<option value="${esc(g.name)}">${esc(g.name)}</option>`).join('');
+    bulk.value = list.some((g) => g.name === value) ? value : '';
+  }
+}
+
+function syncNewGenre() {
+  const isNew = $('editGenre').value === '__new';
+  $('editNewGenre').hidden = !isNew;
+  if (isNew) $('editNewGenre').focus();
+}
+
 const GENRE_ORDER_KEY = 'gameLord.genreOrder';
 
 function savedGenreOrder() {
@@ -1472,7 +1950,7 @@ function savedGenreOrder() {
     // Unreadable storage: fall back to the default order.
     saved = null;
   }
-  const known = GENRES.map((g) => g.name);
+  const known = genreList().map((g) => g.name);
   const order = Array.isArray(saved) ? saved.filter((n) => known.includes(n)) : [];
   known.forEach((n) => { if (!order.includes(n)) order.push(n); });
   return order;
@@ -1487,9 +1965,10 @@ function saveGenreOrder() {
 
 function buildGenreList() {
   const list = $('genreList');
+  const all = genreList();
   list.innerHTML = '';
   savedGenreOrder().forEach((name) => {
-    const meta = GENRES.find((g) => g.name === name);
+    const meta = all.find((g) => g.name === name) || { name, dot: GENRE_DOTS[0] };
     const li = document.createElement('li');
     li.className = 'genre';
     li.dataset.genre = name;
@@ -1688,12 +2167,34 @@ function initStats() {
 /* ---------- events ---------- */
 function resetLibraryFilters() {
   state.libraryQuery = ''; state.libraryGenre = 'all'; state.librarySource = 'all'; state.librarySort = 'recent'; state.libraryTag = 'all';
+  state.libraryStatus = 'all';
   $('librarySearch').value = ''; $('libraryGenre').value = 'all'; $('librarySource').value = 'all'; $('librarySort').value = 'recent';
+  $('libraryStatus').value = 'all';
   if (state.route === 'games' || state.route === 'favorites') renderLibrary();
 }
 
 document.addEventListener('click', (event) => {
   let el;
+  // In select mode, clicking anywhere on a card ticks it instead of opening it.
+  if (state.selectMode && (state.route === 'games' || state.route === 'favorites')
+    && (el = event.target.closest('.game-card'))) {
+    toggleCardSelected(el.dataset.cardId);
+    return;
+  }
+  if ((el = event.target.closest('[data-time-game]'))) {
+    closeLayer('gameLayer');
+    openTimeEditor({ gameId: el.dataset.timeGame });
+    return;
+  }
+  if ((el = event.target.closest('[data-sessions-more]'))) {
+    state.showAllSessions = !state.showAllSessions;
+    if (currentGameId) renderSessions(currentGameId);
+    return;
+  }
+  if ((el = event.target.closest('[data-genre-remove]'))) {
+    removeCustomGenre(el.dataset.genreRemove);
+    return;
+  }
   if ((el = event.target.closest('[data-day-key]'))) { selectDay(el.dataset.dayKey, { scroll: true }); return; }
   if ((el = event.target.closest('[data-go]'))) { navigate(el.dataset.go); return; }
   if ((el = event.target.closest('[data-tag]'))) {
@@ -1758,6 +2259,30 @@ $('libraryGenre').addEventListener('change', (e) => setGenre(e.target.value));
 $('librarySource').addEventListener('change', (e) => { state.librarySource = e.target.value; renderLibrary(); });
 $('librarySort').addEventListener('change', (e) => { state.librarySort = e.target.value; renderLibrary(); });
 $('resetLibraryFilters').addEventListener('click', resetLibraryFilters);
+$('libraryStatus').addEventListener('change', (e) => { state.libraryStatus = e.target.value; renderLibrary(); });
+$('librarySelectToggle').addEventListener('click', toggleSelectMode);
+$('bulkGenre').innerHTML = '<option value="">Set genre…</option>'
+  + genreList().map((g) => `<option value="${esc(g.name)}">${esc(g.name)}</option>`).join('');
+$('bulkGenreApply').addEventListener('click', () => {
+  const genre = $('bulkGenre').value;
+  if (!genre) { $('bulkGenre').focus(); return; }
+  bulkUpdate(() => ({ genre }), (n) => `Genre set to ${genre} for ${n} ${n === 1 ? 'game' : 'games'}`);
+});
+$('bulkFavorite').addEventListener('click', () => {
+  const list = selectedGames();
+  if (!list.length) return;
+  const make = !list.every((g) => g.favorite);
+  bulkUpdate(() => ({ favorite: make }), (n) => `${make ? 'Added' : 'Removed'} ${n} ${n === 1 ? 'game' : 'games'} ${make ? 'to' : 'from'} favorites`);
+});
+$('bulkTagApply').addEventListener('click', () => {
+  const tag = $('bulkTag').value.trim().slice(0, 24);
+  if (!tag) { $('bulkTag').focus(); return; }
+  bulkUpdate((g) => ({ tags: g.tags.some((t) => t.toLowerCase() === tag.toLowerCase()) ? g.tags : [...g.tags, tag] }),
+    (n) => `Tag “${tag}” added to ${n} ${n === 1 ? 'game' : 'games'}`);
+  $('bulkTag').value = '';
+});
+$('bulkRemove').addEventListener('click', bulkRemove);
+$('bulkDone').addEventListener('click', toggleSelectMode);
 
 $('pageAction').addEventListener('click', () => {
   if (state.route === 'playtime') navigate('games');
@@ -1783,6 +2308,20 @@ $('dayDate').addEventListener('change', (e) => {
   const value = e.target.value;
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) selectDay(value);
 });
+$('dayAddTime').addEventListener('click', () => openTimeEditor({ key: currentDayKey() }));
+$('heatmap').addEventListener('keydown', (e) => {
+  // Arrow keys walk the calendar like a grid: left/right = one day, up/down = one week.
+  const cell = e.target.closest('[data-heat]');
+  if (!cell) return;
+  const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  const d = new Date(`${cell.dataset.heat}T12:00:00`);
+  d.setDate(d.getDate() + step);
+  const key = dateKey(d);
+  const next = $('heatmap').querySelector(`[data-heat="${key}"]`);
+  if (next && !next.classList.contains('future')) { next.tabIndex = 0; cell.tabIndex = -1; next.focus(); }
+});
 
 $('pinForm').addEventListener('submit', submitPin);
 $('pinCancel').addEventListener('click', () => closeLayer('pinLayer'));
@@ -1791,6 +2330,8 @@ $('editForm').addEventListener('submit', submitEditor);
 $('editName').addEventListener('input', (e) => { e.target.setCustomValidity(''); previewRefresh(); });
 $('editTheme').addEventListener('change', previewRefresh);
 $('editPath').addEventListener('input', previewRefresh);
+$('editGenre').addEventListener('change', syncNewGenre);
+$('editNewGenre').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
 $('pickExe').addEventListener('click', async () => {
   const p = await api.pickExecutable();
   if (!p) return;
@@ -1891,6 +2432,82 @@ $('editZoom').addEventListener('input', (e) => {
 enableDrag($('previewCover'), 'bg');
 enableDrag($('previewPfp'), 'pfp');
 
+/* ---------- drop a file on the editor: an image becomes the cover, an .exe or .lnk becomes the install path ---------- */
+const DROP_IMAGE = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
+const DROP_EXE = /\.(exe|lnk|bat|cmd)$/i;
+
+function dropTargetFor(event) {
+  if (event.target.closest('#previewPfp')) return 'pfp';
+  return 'bg';
+}
+
+/** Returns the paths of the dropped files; Electron gives the File objects no usable path otherwise. */
+function droppedPaths(event) {
+  const files = [...(event.dataTransfer ? event.dataTransfer.files || [] : [])];
+  return files.map((f) => (api.pathForFile ? api.pathForFile(f) : f.path) || null).filter(Boolean);
+}
+
+async function applyDroppedPath(path, which) {
+  if (DROP_IMAGE.test(path)) {
+    if (which === 'pfp') {
+      editState.pfp = path;
+      editState.pfpPreview = fileUrl(path);
+      editState.pfpFocus = { ...DEFAULT_FOCUS };
+    } else {
+      editState.bg = path;
+      editState.bgPreview = fileUrl(path);
+      editState.bgFocus = { ...DEFAULT_FOCUS };
+    }
+    editState.adjust = which;
+    previewRefresh();
+    showToast(which === 'pfp' ? 'Profile picture updated' : 'Background updated');
+    return;
+  }
+  if (DROP_EXE.test(path)) {
+    let target = path;
+    if (/\.lnk$/i.test(path)) {
+      try { target = (await api.resolveShortcut(path)) || path; } catch { target = path; }
+    }
+    $('editPath').value = target;
+    if (editState.mode === 'add' && !$('editName').value.trim()) {
+      $('editName').value = target.split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
+    }
+    previewRefresh();
+    return;
+  }
+  showToast('Drop a game image, or an .exe or .lnk file.', true);
+}
+
+let dropDepth = 0;
+$('editLayer').addEventListener('dragenter', (e) => {
+  if (!e.dataTransfer || ![...(e.dataTransfer.types || [])].includes('Files')) return;
+  e.preventDefault();
+  dropDepth++;
+  $('editLayer').classList.add('drag-over');
+});
+$('editLayer').addEventListener('dragover', (e) => {
+  if (!e.dataTransfer || ![...(e.dataTransfer.types || [])].includes('Files')) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'copy';
+});
+$('editLayer').addEventListener('dragleave', () => {
+  dropDepth = Math.max(0, dropDepth - 1);
+  if (dropDepth === 0) $('editLayer').classList.remove('drag-over');
+});
+$('editLayer').addEventListener('drop', async (e) => {
+  if (!e.dataTransfer) return;
+  e.preventDefault();
+  dropDepth = 0;
+  $('editLayer').classList.remove('drag-over');
+  const which = dropTargetFor(e);
+  const paths = droppedPaths(e);
+  if (!paths.length) {
+    showToast('That file could not be read. Use “Choose” instead.', true);
+    return;
+  }
+  for (const p of paths) await applyDroppedPath(p, which);
+});
+
 $('confirmOk').addEventListener('click', () => settleConfirm(true));
 $('confirmCancel').addEventListener('click', () => settleConfirm(false));
 
@@ -1916,6 +2533,95 @@ $('autoLockMinutes').addEventListener('change', (e) => {
   localStorage.setItem(AUTO_LOCK_KEY, e.target.value);
   lastActivity = Date.now();
   showToast(`The Vault locks after ${autoLockMinutes()} minutes without activity`);
+});
+$('lockNow').addEventListener('click', () => lockEverything());
+$('manageTags').addEventListener('click', openTagManager);
+$('exportStats').addEventListener('click', async () => {
+  try {
+    const r = await api.exportStats(false);
+    if (!r.cancelled) showToast(`Playtime exported to ${r.path}`);
+  } catch (err) {
+    showToast(errorText(err), true);
+  }
+});
+$('exportStatsJson').addEventListener('click', async () => {
+  try {
+    const r = await api.exportStatsJson(false);
+    if (!r.cancelled) showToast(`Playtime exported to ${r.path}`);
+  } catch (err) {
+    showToast(errorText(err), true);
+  }
+});
+$('textSize').addEventListener('change', (e) => applyTextSize(e.target.value));
+$('monitorAuto').addEventListener('change', (e) => {
+  try { localStorage.setItem(MONITOR_KEY, e.target.checked ? '1' : '0'); } catch { /* session only */ }
+  showToast(e.target.checked ? 'The process monitor opens when a game starts' : 'The process monitor stays closed');
+});
+
+/* ---------- playtime editor layer ---------- */
+$('timeForm').addEventListener('submit', submitTime);
+$('timeGame').addEventListener('change', fillTimeFields);
+$('timeDate').addEventListener('change', fillTimeFields);
+$('timeClear').addEventListener('click', () => saveDayPlaytime(0));
+
+/* ---------- tag manager layer ---------- */
+$('tagList').addEventListener('click', async (e) => {
+  const renameBtn = e.target.closest('[data-tag-rename]');
+  if (renameBtn) {
+    const row = renameBtn.closest('[data-tag-row]');
+    const from = renameBtn.dataset.tagRename;
+    const to = row.querySelector('.tag-rename').value.trim().slice(0, 24);
+    if (!to) { row.querySelector('.tag-rename').focus(); return; }
+    if (to.toLowerCase() === from.toLowerCase()) return;
+    try {
+      const n = await api.renameTag(from, to);
+      await afterTagChange(`“${from}” renamed to “${to}” (${n} ${n === 1 ? 'game' : 'games'})`);
+    } catch (err) {
+      showToast(errorText(err), true);
+    }
+    return;
+  }
+  const delBtn = e.target.closest('[data-tag-delete]');
+  if (delBtn) {
+    const tag = delBtn.dataset.tagDelete;
+    const ok = await confirmDialog({
+      title: `Delete the tag “${tag}”?`,
+      text: 'The tag is removed from every game. The games themselves are not touched.',
+      okLabel: 'Delete tag'
+    });
+    if (!ok) return;
+    try {
+      await api.deleteTag(tag);
+      await afterTagChange(`Tag “${tag}” deleted`);
+    } catch (err) {
+      showToast(errorText(err), true);
+    }
+    return;
+  }
+});
+
+async function mergeTags(from, to) {
+  const ok = await confirmDialog({
+    title: `Merge “${from}” into “${to}”?`,
+    text: `Every game tagged “${from}” will be tagged “${to}” instead, and “${from}” disappears.`,
+    okLabel: 'Merge tags'
+  });
+  if (!ok) return;
+  try {
+    const n = await api.mergeTag(from, to);
+    await afterTagChange(`“${from}” merged into “${to}” (${n} ${n === 1 ? 'game' : 'games'})`);
+  } catch (err) {
+    showToast(errorText(err), true);
+  }
+}
+$('tagList').addEventListener('change', (e) => {
+  // The merge select fires change, not click.
+  const select = e.target.closest('.tag-merge');
+  if (!select) return;
+  const from = select.closest('[data-tag-row]').dataset.tagRow;
+  const to = select.value;
+  select.value = '';
+  if (to) mergeTags(from, to);
 });
 $('scanFolder').addEventListener('click', async () => {
   closeLayer('settingsLayer');
@@ -1961,9 +2667,28 @@ $('winFull').addEventListener('click', () => api.toggleFullscreen());
 $('winClose').addEventListener('click', () => api.closeWindow());
 api.getWindowState().then((s) => setFullscreenIcon(s.fullscreen));
 api.onWindowState((s) => setFullscreenIcon(s.fullscreen));
-api.onWindowClosing(() => {
-  document.body.classList.add('closing');
-  setTimeout(() => api.confirmClose(), 240);
+// Closing always goes through the renderer, so a running game can be confirmed first.
+let closeHandled = false;
+api.onWindowClosing(async () => {
+  if (closeHandled) { api.cancelClose(); return; } // already asking
+  closeHandled = true;
+  // The main process closes after 30 s if we never answer. Ask first, answer when the user decides.
+  api.cancelClose();
+  try {
+    const game = activeSession ? games.find((g) => g.id === activeSession.gameId) : null;
+    if (game) {
+      const ok = await confirmDialog({
+        title: `Close while ${game.title} is running?`,
+        text: `${game.title} is still being tracked. Closing now ends the session; the time played so far is already saved.`,
+        okLabel: 'Close anyway'
+      });
+      if (!ok) return;
+    }
+    document.body.classList.add('closing');
+    setTimeout(() => api.confirmClose(), 200);
+  } finally {
+    closeHandled = false;
+  }
 });
 
 document.body.addEventListener('animationend', (e) => {
@@ -2007,12 +2732,34 @@ document.addEventListener('keydown', (event) => {
     api.toggleFullscreen();
     return;
   }
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !topLayer()) {
-    event.preventDefault();
-    navigate('games');
-    setTimeout(() => $('librarySearch').focus(), 50);
+  if ((event.ctrlKey || event.metaKey) && !topLayer()) {
+    const key = event.key.toLowerCase();
+    if (key === 'k') {
+      event.preventDefault();
+      navigate('games');
+      setTimeout(() => $('librarySearch').focus(), 50);
+      return;
+    }
+    // The rest stay out of the way while typing in a field.
+    if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    const shortcuts = {
+      p: () => navigate('playtime'),
+      h: () => navigate('home'),
+      g: () => navigate('games'),
+      f: () => navigate('favorites'),
+      n: () => openEditor('add'),
+      ',': () => openSettings()
+    };
+    if (shortcuts[key]) {
+      event.preventDefault();
+      shortcuts[key]();
+    }
   }
 });
+
+// A file dropped outside the editor must not navigate the window away.
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => e.preventDefault());
 
 window.addEventListener('hashchange', () => {
   const next = routeFromHash();

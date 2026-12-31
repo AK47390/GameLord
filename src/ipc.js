@@ -7,7 +7,7 @@ const { ipcMain, dialog, shell, app } = require('electron');
 const library = require('./library');
 const playtime = require('./playtime');
 const { scanForGames } = require('./scan');
-const { exportLibrary, importLibrary, exportStatsCsv } = require('./transfer');
+const { exportLibrary, importLibrary, exportStatsCsv, exportStatsJson } = require('./transfer');
 const { readConfig, writeConfig } = require('./config');
 const win = require('./window');
 const vault = require('./vault');
@@ -272,6 +272,20 @@ function registerIpc() {
     if (picked.canceled || !picked.filePath) return { cancelled: true };
     // The byte-order mark makes Excel open accented game names correctly.
     fs.writeFileSync(picked.filePath, '\uFEFF' + exportStatsCsv(Boolean(includeHidden)), 'utf8');
+    return { cancelled: false, path: picked.filePath };
+  });
+
+  // ----- playtime export (JSON, one object per game with its daily history) -----
+  ipcMain.handle('export-stats-json', async (_e, includeHidden) => {
+    requireFolder();
+    const picked = await dialog.showSaveDialog(win.getWindow(), {
+      title: 'Save playtime as JSON',
+      buttonLabel: 'Save JSON',
+      defaultPath: `Game Lord playtime ${library.dateKey()}.json`,
+      filters: [{ name: 'JSON', extensions: ['json'] }]
+    });
+    if (picked.canceled || !picked.filePath) return { cancelled: true };
+    fs.writeFileSync(picked.filePath, exportStatsJson(Boolean(includeHidden)), 'utf8');
     return { cancelled: false, path: picked.filePath };
   });
 

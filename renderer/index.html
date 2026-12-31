@@ -91,12 +91,16 @@
         </div>
 
         <div class="nav-section" id="tagSection" hidden>
-          <button type="button" class="sidebar-label" data-toggle-section aria-expanded="true">Collections</button>
+          <div class="nav-section-head">
+            <button type="button" class="sidebar-label" data-toggle-section aria-expanded="true">Collections</button>
+            <button type="button" class="text-button" id="manageTags">Manage</button>
+          </div>
           <div class="genres-box" id="tagNav"></div>
         </div>
       </nav>
 
       <div class="sidebar-bottom">
+        <button type="button" class="nav-btn lock-nav" id="lockNow" hidden><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg></span><span class="nav-text"><b>Lock now</b><small>Close the Vault and hidden playtime</small></span></button>
         <button type="button" class="nav-btn settings-nav" id="openSettings" aria-haspopup="dialog"><span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-gear"></use></svg></span><span class="nav-text"><b>Settings</b><small>Appearance, folders, PIN</small></span></button>
       </div>
     </aside>
@@ -154,6 +158,14 @@
           </section>
         </div>
 
+        <section class="home-section" id="recentPlayedSection" hidden>
+          <div class="section-heading">
+            <div><h2>Recently played</h2><p>The worlds you came back to last.</p></div>
+            <button type="button" class="text-button" data-go="playtime">View playtime <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg></button>
+          </div>
+          <div class="game-grid" id="recentPlayedGames"></div>
+        </section>
+
         <div class="empty-state" id="homeEmpty" hidden>
           <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
           <h3>Nothing here yet</h3>
@@ -186,6 +198,9 @@
           <select class="filter-select" id="libraryGenre" aria-label="Filter library by genre">
             <option value="all">All genres</option><option>RPG</option><option>Action</option><option>Adventure</option><option>Strategy</option><option>Racing</option><option>Visual Novel</option>
           </select>
+          <select class="filter-select" id="libraryStatus" aria-label="Filter library by status">
+            <option value="all">All statuses</option><option value="playing">Playing</option><option value="backlog">Backlog</option><option value="completed">Completed</option><option value="dropped">Dropped</option><option value="none">Not set</option>
+          </select>
           <select class="filter-select" id="librarySource" aria-label="Filter library by source">
             <option value="all">All sources</option><option value="built-in">Built-in</option><option value="imported">Imported</option>
           </select>
@@ -203,6 +218,19 @@
         </div>
         <div class="library-meta">
           <span id="libraryResultCount">0 games</span>
+          <button type="button" class="text-button" id="librarySelectToggle" aria-pressed="false">Select games</button>
+        </div>
+        <div class="bulk-bar" id="bulkBar" hidden>
+          <strong id="bulkCount">0 selected</strong>
+          <select class="filter-select" id="bulkGenre" aria-label="Genre for the selected games">
+            <option value="">Set genre…</option><option>RPG</option><option>Action</option><option>Adventure</option><option>Strategy</option><option>Racing</option><option>Visual Novel</option>
+          </select>
+          <button type="button" class="secondary-button" id="bulkGenreApply">Apply genre</button>
+          <button type="button" class="secondary-button" id="bulkFavorite">Favorite</button>
+          <input id="bulkTag" maxlength="24" autocomplete="off" placeholder="Add a tag…" aria-label="Tag to add to the selected games">
+          <button type="button" class="secondary-button" id="bulkTagApply">Add tag</button>
+          <button type="button" class="secondary-button danger" id="bulkRemove">Remove</button>
+          <button type="button" class="text-button" id="bulkDone">Done</button>
         </div>
         <div class="game-grid" id="libraryGames"></div>
         <div class="empty-state" id="libraryEmpty" hidden>
@@ -271,11 +299,14 @@
               <h2 id="dayTitle" tabindex="-1">Games played today</h2>
               <p>Which games you played, and for how long, on the day you pick. Choose a day above, or click a bar or a point in the charts.</p>
             </div>
-            <div class="day-picker" role="group" aria-label="Choose a day">
-              <button type="button" class="day-step" id="dayPrev" aria-label="Previous day"><svg class="icon" aria-hidden="true"><use href="#i-chevron-left"></use></svg></button>
-              <input type="date" class="day-date" id="dayDate" aria-label="Day to show">
-              <button type="button" class="day-step" id="dayNext" aria-label="Next day"><svg class="icon" aria-hidden="true"><use href="#i-chevron-right"></use></svg></button>
-              <button type="button" class="text-button" id="dayToday" hidden>Today</button>
+            <div class="day-tools">
+              <div class="day-picker" role="group" aria-label="Choose a day">
+                <button type="button" class="day-step" id="dayPrev" aria-label="Previous day"><svg class="icon" aria-hidden="true"><use href="#i-chevron-left"></use></svg></button>
+                <input type="date" class="day-date" id="dayDate" aria-label="Day to show">
+                <button type="button" class="day-step" id="dayNext" aria-label="Next day"><svg class="icon" aria-hidden="true"><use href="#i-chevron-right"></use></svg></button>
+                <button type="button" class="text-button" id="dayToday" hidden>Today</button>
+              </div>
+              <button type="button" class="secondary-button day-add" id="dayAddTime"><svg class="icon" aria-hidden="true"><use href="#i-clock"></use></svg> Add playtime</button>
             </div>
           </div>
           <div class="day-summary">
@@ -284,6 +315,20 @@
           </div>
           <div class="day-rows" id="dayRows"></div>
           <p class="sr-only" id="dayLive" aria-live="polite"></p>
+        </section>
+
+        <section class="heatmap-card" id="heatmapCard" aria-labelledby="heatmapTitle">
+          <div class="section-heading">
+            <div><h2 id="heatmapTitle">Playtime calendar</h2><p>Every day of the last year. Click a day to see its games.</p></div>
+            <div class="heat-legend" aria-hidden="true">
+              <span>Less</span>
+              <i class="heat-cell lvl-0"></i><i class="heat-cell lvl-1"></i><i class="heat-cell lvl-2"></i><i class="heat-cell lvl-3"></i><i class="heat-cell lvl-4"></i><i class="heat-cell lvl-5"></i>
+              <span>More</span>
+            </div>
+          </div>
+          <div class="heatmap-scroll">
+            <div id="heatmap" role="group" aria-label="Daily playtime for the last 52 weeks"></div>
+          </div>
         </section>
 
         <section class="breakdown-card">
@@ -364,6 +409,7 @@
             <div class="field">
               <label for="editGenre">Genre</label>
               <select id="editGenre" name="genre"><option>RPG</option><option>Action</option><option>Adventure</option><option>Strategy</option><option>Racing</option><option>Visual Novel</option></select>
+              <input id="editNewGenre" maxlength="24" autocomplete="off" placeholder="New genre name" aria-label="New genre name" hidden>
             </div>
             <div class="field">
               <label for="editTheme">Artwork palette <span>(no background)</span></label>
@@ -379,13 +425,19 @@
           </div>
           <div class="field-row">
             <div class="field">
+              <label for="editStatus">Status</label>
+              <select id="editStatus">
+                <option value="none">Not set</option><option value="playing">Playing</option><option value="backlog">Backlog</option><option value="completed">Completed</option><option value="dropped">Dropped</option>
+              </select>
+            </div>
+            <div class="field">
               <label for="editRating">Your rating</label>
               <select id="editRating"><option value="0">Not rated</option><option value="1">★ 1</option><option value="2">★★ 2</option><option value="3">★★★ 3</option><option value="4">★★★★ 4</option><option value="5">★★★★★ 5</option></select>
             </div>
-            <div class="field">
-              <label for="editTags">Tags <span>(comma separated)</span></label>
-              <input id="editTags" maxlength="200" autocomplete="off" placeholder="Co-op, Cozy, Backlog">
-            </div>
+          </div>
+          <div class="field">
+            <label for="editTags">Tags <span>(comma separated)</span></label>
+            <input id="editTags" maxlength="200" autocomplete="off" placeholder="Co-op, Cozy, Backlog">
           </div>
           <div class="field">
             <label for="editNotes">Personal notes <span>(optional)</span></label>
@@ -471,6 +523,7 @@
         <section class="settings-group">
           <h3>Game folder</h3>
           <p class="settings-path" id="settingsFolder"></p>
+          <p class="settings-problem" id="settingsProblems" hidden></p>
           <div class="settings-actions">
             <button type="button" class="secondary-button" id="openFolder"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg> Open folder</button>
             <button type="button" class="secondary-button" id="changeFolder"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg> Change folder</button>
@@ -478,12 +531,49 @@
         </section>
         <section class="settings-group">
           <h3>Library</h3>
-          <p>Find games in a folder, or move your library to another computer.</p>
+          <p>Find games in a folder, move your library to another computer, or export your playtime.</p>
           <div class="settings-actions">
             <button type="button" class="secondary-button" id="scanFolder"><svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg> Scan a folder</button>
             <button type="button" class="secondary-button" id="exportBackup"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg> Export backup</button>
             <button type="button" class="secondary-button" id="importBackup"><svg class="icon" aria-hidden="true"><use href="#i-folder"></use></svg> Import backup</button>
+            <button type="button" class="secondary-button" id="exportStats"><svg class="icon" aria-hidden="true"><use href="#i-chart"></use></svg> Export playtime (CSV)</button>
+            <button type="button" class="secondary-button" id="exportStatsJson"><svg class="icon" aria-hidden="true"><use href="#i-chart"></use></svg> Export playtime (JSON)</button>
           </div>
+          <p class="settings-custom-genres" id="customGenresWrap" hidden>Your own genres: <span id="customGenresList"></span></p>
+          <p class="settings-note">New genres are added from the game editor: pick “+ New genre…”.</p>
+        </section>
+        <section class="settings-group">
+          <h3>Appearance</h3>
+          <p>Text is small by design. Turn on larger text if it is hard to read on your screen.</p>
+          <div class="settings-row">
+            <label for="textSize">Text size</label>
+            <select class="filter-select" id="textSize">
+              <option value="standard">Standard</option>
+              <option value="large">Larger</option>
+            </select>
+          </div>
+        </section>
+        <section class="settings-group">
+          <h3>Process monitor</h3>
+          <p>The process monitor shows the tracked session live: CPU, memory and the event log.</p>
+          <label class="check-row" for="monitorAuto">
+            <input type="checkbox" id="monitorAuto">
+            <span>Open the process monitor when a game starts</span>
+          </label>
+        </section>
+        <section class="settings-group">
+          <h3>Keyboard shortcuts</h3>
+          <ul class="shortcut-list">
+            <li><kbd>Ctrl</kbd> + <kbd>K</kbd><span>Search the library</span></li>
+            <li><kbd>Ctrl</kbd> + <kbd>P</kbd><span>Open Playtime</span></li>
+            <li><kbd>Ctrl</kbd> + <kbd>H</kbd><span>Go to Home</span></li>
+            <li><kbd>Ctrl</kbd> + <kbd>G</kbd><span>Open All games</span></li>
+            <li><kbd>Ctrl</kbd> + <kbd>F</kbd><span>Open Favorites</span></li>
+            <li><kbd>Ctrl</kbd> + <kbd>N</kbd><span>Add a game</span></li>
+            <li><kbd>Ctrl</kbd> + <kbd>,</kbd><span>Open Settings</span></li>
+            <li><kbd>F11</kbd><span>Full screen</span></li>
+            <li><kbd>Esc</kbd><span>Close the open window</span></li>
+          </ul>
         </section>
         <section class="settings-group">
           <h3>Vault</h3>
@@ -501,6 +591,63 @@
           </div>
         </section>
       </div>
+    </div>
+  </div>
+
+  <div class="layer" id="timeLayer" hidden>
+    <form class="layer-card time-card" id="timeForm" role="dialog" aria-modal="true" aria-labelledby="timeTitle">
+      <header class="editor-head">
+        <div>
+          <span class="eyebrow">Playtime</span>
+          <h2 id="timeTitle">Add playtime</h2>
+        </div>
+        <button type="button" class="inline-close" data-close="timeLayer" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
+      </header>
+      <div class="time-body">
+        <div class="field">
+          <label for="timeGame">Game</label>
+          <select id="timeGame"></select>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="timeDate">Day</label>
+            <input type="date" id="timeDate">
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="timeHours">Hours</label>
+              <input type="number" id="timeHours" min="0" max="24" step="1" value="0" inputmode="numeric">
+            </div>
+            <div class="field">
+              <label for="timeMinutes">Minutes</label>
+              <input type="number" id="timeMinutes" min="0" max="59" step="1" value="0" inputmode="numeric">
+            </div>
+          </div>
+        </div>
+        <p class="time-hint" id="timeHint"></p>
+        <p class="setup-error" id="timeError" role="alert" hidden></p>
+      </div>
+      <footer class="editor-foot">
+        <button type="button" class="secondary-button danger" id="timeClear">Clear this day</button>
+        <button type="button" class="secondary-button" data-close="timeLayer">Cancel</button>
+        <button type="submit" class="primary-button"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg> Save playtime</button>
+      </footer>
+    </form>
+  </div>
+
+  <div class="layer" id="tagLayer" hidden>
+    <div class="layer-card tag-card" role="dialog" aria-modal="true" aria-labelledby="tagTitle">
+      <header class="editor-head">
+        <div>
+          <span class="eyebrow">Collections</span>
+          <h2 id="tagTitle">Manage tags</h2>
+        </div>
+        <button type="button" class="inline-close" data-close="tagLayer" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
+      </header>
+      <div class="tag-body" id="tagList"></div>
+      <footer class="editor-foot">
+        <button type="button" class="primary-button" data-close="tagLayer">Done</button>
+      </footer>
     </div>
   </div>
 

@@ -1,6 +1,6 @@
 'use strict';
 
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const on = (channel) => (callback) => ipcRenderer.on(channel, (_e, payload) => callback(payload));
 
@@ -46,6 +46,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // pickers and folders
   pickExecutable: () => ipcRenderer.invoke('pick-executable'),
+  // the real path of a file dropped on the window (drag and drop hands over a File object)
+  pathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch { return null; } },
   pickFolder: () => ipcRenderer.invoke('pick-folder'),
   pickImage: () => ipcRenderer.invoke('pick-image'),
   resolveShortcut: (filePath) => ipcRenderer.invoke('resolve-shortcut', filePath),
@@ -61,5 +63,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   scanFolder: () => ipcRenderer.invoke('scan-folder'),
   exportBackup: () => ipcRenderer.invoke('export-backup'),
   importBackup: () => ipcRenderer.invoke('import-backup'),
-  exportStats: (includeHidden) => ipcRenderer.invoke('export-stats', includeHidden)
+  exportStats: (includeHidden) => ipcRenderer.invoke('export-stats', includeHidden),
+  exportStatsJson: (includeHidden) => ipcRenderer.invoke('export-stats-json', includeHidden)
 });
