@@ -546,6 +546,8 @@ function renderChart(containerId, options = {}) {
   const total = series.reduce((s, d) => s + d.seconds, 0);
   const axis = (s) => s === 0 ? '0' : s < 3600 ? `${Math.round(s / 60)}m` : `${Number((s / 3600).toFixed(1))}h`;
 
+  // A year-long chart has hundreds of bars: they stay clickable but are not tab stops.
+  const dense = days > 120;
   const bars = series.map((day, index) => {
     const height = day.seconds === 0 ? 0 : Math.max(2, day.seconds / roundedMax * 100);
     const today = index === series.length - 1;
@@ -560,7 +562,7 @@ function renderChart(containerId, options = {}) {
     const pick = pickable ? ` data-day-key="${day.key}" role="button" aria-pressed="${picked}"` : '';
     return {
       bar: `<div class="bar-column"><div class="chart-bar ${today ? 'today' : ''} ${day.seconds === 0 ? 'zero' : ''} ${picked ? 'selected' : ''}"
-        style="height:${height}%" tabindex="0" aria-label="${esc(tip)}"${pick}><span class="bar-tooltip">${esc(tip)}</span></div></div>`,
+        style="height:${height}%" ${dense ? 'tabindex="-1"' : `tabindex="0" aria-label="${esc(tip)}"`}${pick}><span class="bar-tooltip">${esc(tip)}</span></div></div>`,
       label: `<span>${label}</span>`
     };
   });
@@ -2772,16 +2774,22 @@ window.addEventListener('hashchange', () => {
   animatePage(next);
 });
 
-api.onPlaytimeUpdated(async ({ seconds }) => {
+api.onPlaytimeStarted(({ gameId } = {}) => {
+  // A new session began: its saved list will change when it ends.
+  if (gameId) state.sessionLogs.delete(gameId);
+});
+api.onPlaytimeUpdated(async ({ seconds, gameId } = {}) => {
   // A tracked game has closed: take its final totals from the Game folder.
   activeSession = null;
   lastActivity = Date.now();
+  if (gameId) state.sessionLogs.delete(gameId);
   games = await api.getGames();
   refreshViews();
   showToast(`Quest complete: ${formatDuration(seconds)} recorded`);
 });
-api.onPlaytimeSaved(async () => {
+api.onPlaytimeSaved(async (gameId) => {
   // Checkpoint: the game is still running. Refresh totals and the quest log.
+  if (gameId) state.sessionLogs.delete(gameId);
   activeSession = await api.getActiveSession() || activeSession;
   games = await api.getGames();
   if (state.route === 'playtime') renderPlaytime();
