@@ -2,16 +2,17 @@
 
 const path = require('path');
 const fs = require('fs');
+const { execFile } = require('child_process');
 const { ipcMain, dialog, shell, app } = require('electron');
 const library = require('./library');
 const playtime = require('./playtime');
 const { scanForGames } = require('./scan');
-const { exportLibrary, importLibrary } = require('./transfer');
+const { exportLibrary, importLibrary, exportStatsCsv } = require('./transfer');
 const { readConfig, writeConfig } = require('./config');
 const win = require('./window');
 const vault = require('./vault');
 
-const { lib, GAME_FOLDER_NAME, VALID_GENRES, VALID_THEMES, byId, requireFolder } = library;
+const { lib, GAME_FOLDER_NAME, VALID_THEMES, byId, requireFolder, isValidGenre } = library;
 
 const isImage = (p) => /\.(png|jpe?g|gif|webp|bmp)$/i.test(p || '');
 
@@ -26,6 +27,7 @@ function registerIpc() {
   });
   ipcMain.handle('window-close', (e) => { win.windowFrom(e)?.close(); });
   ipcMain.handle('window-confirm-close', () => win.confirmClose());
+  ipcMain.handle('window-cancel-close', () => win.cancelClose());
   ipcMain.handle('get-window-state', (e) => ({ fullscreen: Boolean(win.windowFrom(e)?.isFullScreen()) }));
 
   // ----- setup -----
@@ -72,24 +74,31 @@ function registerIpc() {
     requireFolder();
     const title = String(fields.title || '').trim();
     if (!title) fail('A game name is required.');
+    const installPath = String(fields.installPath || '').trim();
+    // The same executable is already in the library: open that game instead of making a twin.
+    if (installPath) {
+      const existing = lib.games.find((g) => (g.installPath || '').toLowerCase() === installPath.toLowerCase());
+      if (existing) return { duplicate: true, game: library.serialize(existing) };
+    }
     const id = `game-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const folder = library.uniqueFolderName(library.safeFolderName(title));
     const game = {
       id, folder,
       title: title.slice(0, 80),
-      genre: VALID_GENRES.includes(fields.genre) ? fields.genre : 'Adventure',
+      genre: isValidGenre(fields.genre) ? fields.genre : 'Adventure',
       theme: VALID_THEMES.includes(fields.theme) ? fields.theme : 'neon',
       description: String(fields.description || '').slice(0, 2000),
       notes: String(fields.notes || '').slice(0, 5000),
       rating: library.sanitizeRating(fields.rating),
       tags: library.sanitizeTags(fields.tags),
+      status: library.sanitizeStatus(fields.status),
       hidden: Boolean(fields.hidden),
       bgFocus: library.sanitizeFocus(fields.bgFocus),
       pfpFocus: library.sanitizeFocus(fields.pfpFocus),
       source: 'imported',
       favorite: false,
       added: Date.now(),
-      installPath: String(fields.installPath || '').trim(),
+      installPath,
       launcher: Boolean(fields.launcher),
       extraPaths: library.sanitizeExtraPaths(fields.extraPaths),
       pfp: null, background: null, thumb: null,
@@ -112,12 +121,13 @@ function registerIpc() {
       game.title = fields.title.trim().slice(0, 80);
       library.renameFolderForTitle(game);
     }
-    if (VALID_GENRES.includes(fields.genre)) game.genre = fields.genre;
+    if (isValidGenre(fields.genre)) game.genre = fields.genre;
     if (VALID_THEMES.includes(fields.theme)) game.theme = fields.theme;
     if (typeof fields.description === 'string') game.description = fields.description.slice(0, 2000);
     if (typeof fields.notes === 'string') game.notes = fields.notes.slice(0, 5000);
     if (fields.rating !== undefined) game.rating = library.sanitizeRating(fields.rating);
     if (Array.isArray(fields.tags)) game.tags = library.sanitizeTags(fields.tags);
+    if (fields.status !== undefined) game.status = library.sanitizeStatus(fields.status);
     if (typeof fields.installPath === 'string') game.installPath = fields.installPath.trim();
     if (typeof fields.launcher === 'boolean') game.launcher = fields.launcher;
     if (Array.isArray(fields.extraPaths)) game.extraPaths = library.sanitizeExtraPaths(fields.extraPaths);
@@ -156,6 +166,40 @@ function registerIpc() {
     game.favorite = Boolean(value);
     library.saveGame(game);
     return true;
+  });
+
+  ipcMain.handle('get-library-problems', () => library.lib.problems.slice());
+  ipcMain.handle('get-thumb-data', (_e, id) => library.thumbDataUrl(byId(id)));
+  ipcMain.handle('get-game-sessions', (_e, id) => {
+    const g = byId(id);
+    return g && Array.isArray(g.sessionLog) ? g.sessionLog : [];
+  });
+
+  // ----- playtime editing: set, change or clear one day for one game -----
+  ipcMain.handle('set-day-playtime', (_e, id, key, seconds) => {
+    requireFolder();
+    const game = byId(id);
+    if (!game) fail('Game not found.');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(key || ''))) fail('That date is not valid.');
+    const value = Math.round(Number(seconds));
+    if (!Number.isFinite(value) || value < 0 || value > 86400) fail('Playtime must be between 0 seconds and 24 hours.');
+    if (value <= 0) delete game.history[key];
+    else game.history[key] = value;
+    library.saveGame(game);
+    return library.serialize(game);
+  });
+
+  // ----- tags -----
+  ipcMain.handle('rename-tag', (_e, from, to) => library.renameTag(from, to));
+  ipcMain.handle('delete-tag', (_e, tag) => library.deleteTag(tag));
+  ipcMain.handle('merge-tag', (_e, from, to) => library.mergeTags(from, to));
+
+  // ----- custom genres (kept in config.json, next to the Game folder pointer) -----
+  ipcMain.handle('get-custom-genres', () => library.lib.customGenres.slice());
+  ipcMain.handle('set-custom-genres', (_e, list) => {
+    const custom = library.setCustomGenres(list);
+    writeConfig({ ...readConfig(), customGenres: custom });
+    return custom;
   });
 
   ipcMain.handle('extract-exe-icon', async (_e, id) => {
@@ -216,12 +260,47 @@ function registerIpc() {
     return { cancelled: false, imported: importLibrary(picked.filePaths[0]) };
   });
 
+  // ----- playtime export (CSV, one row per game per day) -----
+  ipcMain.handle('export-stats', async (_e, includeHidden) => {
+    requireFolder();
+    const picked = await dialog.showSaveDialog(win.getWindow(), {
+      title: 'Save playtime as CSV',
+      buttonLabel: 'Save CSV',
+      defaultPath: `Game Lord playtime ${library.dateKey()}.csv`,
+      filters: [{ name: 'CSV', extensions: ['csv'] }]
+    });
+    if (picked.canceled || !picked.filePath) return { cancelled: true };
+    // The byte-order mark makes Excel open accented game names correctly.
+    fs.writeFileSync(picked.filePath, '\uFEFF' + exportStatsCsv(Boolean(includeHidden)), 'utf8');
+    return { cancelled: false, path: picked.filePath };
+  });
+
+  // ----- shortcuts (.lnk): the target is what Game Lord launches and watches -----
+  ipcMain.handle('resolve-shortcut', async (_e, filePath) => {
+    const p = String(filePath || '');
+    if (!/\.lnk$/i.test(p) || !fs.existsSync(p)) return null;
+    const script = '$ErrorActionPreference = "Stop"\n'
+      + `try { $s = (New-Object -ComObject WScript.Shell).CreateShortcut('${p.replace(/'/g, "''")}'); $s.TargetPath } catch { "" }`;
+    return new Promise((resolve) => {
+      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
+        { windowsHide: true, timeout: 15000 }, (err, stdout) => {
+          if (err) return resolve(null);
+          const target = String(stdout || '').trim();
+          resolve(target && fs.existsSync(target) ? target : null);
+        });
+    });
+  });
+
   // ----- pickers -----
   ipcMain.handle('pick-executable', async () => {
     const r = await dialog.showOpenDialog(win.getWindow(), {
       title: 'Select the game executable',
       properties: ['openFile'],
-      filters: [{ name: 'Executables', extensions: ['exe', 'bat', 'cmd'] }, { name: 'All files', extensions: ['*'] }]
+      filters: [
+        { name: 'Executables', extensions: ['exe', 'bat', 'cmd'] },
+        { name: 'Shortcuts', extensions: ['lnk'] },
+        { name: 'All files', extensions: ['*'] }
+      ]
     });
     return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
   });

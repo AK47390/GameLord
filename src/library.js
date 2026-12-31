@@ -10,11 +10,35 @@ const { nativeImage } = require('electron');
 const GAME_FOLDER_NAME = 'Game';
 const VALID_GENRES = ['RPG', 'Action', 'Adventure', 'Strategy', 'Racing', 'Visual Novel'];
 const VALID_THEMES = ['ember', 'neon', 'gold', 'ocean', 'shadow', 'space'];
+const VALID_STATUSES = ['none', 'playing', 'backlog', 'completed', 'dropped'];
 const MAX_TAGS = 12;
+const MAX_CUSTOM_GENRES = 24;
 const DEFAULT_FOCUS = { x: 50, y: 50, zoom: 1 };
 const THUMB_WIDTH = 480;
 
-const lib = { gamesRoot: null, games: [] };
+const lib = { gamesRoot: null, games: [], problems: [], customGenres: [] };
+
+/** Genres the user added on top of the built-in ones (kept in config.json). */
+function setCustomGenres(list) {
+  const out = [];
+  for (const raw of Array.isArray(list) ? list : []) {
+    const name = String(raw || '').trim().slice(0, 24);
+    if (!name || VALID_GENRES.some((g) => g.toLowerCase() === name.toLowerCase())) continue;
+    if (out.some((g) => g.toLowerCase() === name.toLowerCase())) continue;
+    out.push(name);
+    if (out.length >= MAX_CUSTOM_GENRES) break;
+  }
+  lib.customGenres = out;
+  return out;
+}
+const allGenres = () => [...VALID_GENRES, ...lib.customGenres];
+const isValidGenre = (genre) => allGenres().some((g) => g.toLowerCase() === String(genre || '').toLowerCase());
+
+/** A status the user gave a game: playing, backlog, completed, dropped, or none. */
+function sanitizeStatus(value) {
+  const v = String(value || '').toLowerCase();
+  return VALID_STATUSES.includes(v) ? v : 'none';
+}
 
 function dateKey(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -145,11 +169,19 @@ function serialize(game) {
     extraPaths: game.extraPaths || [],
     archivedSeconds: game.archivedSeconds || 0,
     totalSeconds: totalSecondsOf(game),
+    status: game.status || 'none',
     pfpUrl: imageLink(game, 'pfp'),
     backgroundUrl: imageLink(game, 'background'),
-    // Small copy for the grid. It is a data URL so the colour extraction can read its pixels.
-    thumbDataUrl: game.thumb ? fileToDataUrl(path.join(gameDir(game), game.thumb)) : null
+    // Small copy for the grid, loaded straight from the Game folder. The colour extraction asks
+    // for its pixels separately (get-thumb-data), so the library list itself stays small.
+    thumbUrl: imageLink(game, 'thumb')
   };
+}
+
+/** The thumbnail as a data URL, so the renderer can read its pixels for the card colour. */
+function thumbDataUrl(game) {
+  if (!game || !game.thumb) return null;
+  return fileToDataUrl(path.join(gameDir(game), game.thumb));
 }
 
 function saveGame(game) {
@@ -178,10 +210,19 @@ function saveGame(game) {
     background: game.background,
     thumb: game.thumb,
     history: game.history,
-    archivedSeconds: game.archivedSeconds
+    archivedSeconds: game.archivedSeconds,
+    status: game.status || 'none'
   };
-  // Write to a temp file first so an interrupted save cannot corrupt meta.json.
+  // Keep the last good copy, so a damaged meta.json can be recovered from meta.json.bak.
   const target = path.join(dir, 'meta.json');
+  const backup = `${target}.bak`;
+  try {
+    if (fs.existsSync(target)) {
+      JSON.parse(fs.readFileSync(target, 'utf8')); // only back up a file that still parses
+      fs.copyFileSync(target, backup);
+    }
+  } catch { /* the old file is unreadable: leave the existing backup alone */ }
+  // Write to a temp file first so an interrupted save cannot corrupt meta.json.
   fs.writeFileSync(`${target}.tmp`, JSON.stringify(meta, null, 2), 'utf8');
   fs.renameSync(`${target}.tmp`, target);
 }
@@ -232,14 +273,23 @@ function makeThumb(srcPath, dir) {
 /** Store a picture for a game. `field` is 'pfp' or 'background'. Replaces the old one. */
 function setImage(game, field, srcPath) {
   const dir = gameDir(game);
-  removeFile(dir, game[field]);
   const ext = (path.extname(srcPath) || '.png').toLowerCase();
   const name = (field === 'pfp' ? 'pfp' : 'bg') + ext;
-  fs.copyFileSync(srcPath, path.join(dir, name));
+  const dest = path.join(dir, name);
+  const sameFile = path.resolve(srcPath) === path.resolve(dest);
+  if (!sameFile) {
+    // Copy under a temporary name first. The source can be the game's own old picture, which
+    // must not be deleted before the copy has succeeded.
+    const tmp = path.join(dir, `.${name}.new`);
+    fs.copyFileSync(srcPath, tmp);
+    if (game[field] && game[field] !== name) removeFile(dir, game[field]);
+    removeFile(dir, name);
+    fs.renameSync(tmp, dest);
+  }
   game[field] = name;
   if (field === 'background') {
     removeFile(dir, game.thumb);
-    game.thumb = makeThumb(srcPath, dir);
+    game.thumb = makeThumb(dest, dir);
   }
 }
 
@@ -255,26 +305,39 @@ function clearImage(game, field) {
 /** Read every game folder under the Game folder. */
 function loadGamesFromDisk() {
   lib.games = [];
+  lib.problems = [];
   if (!lib.gamesRoot || !fs.existsSync(lib.gamesRoot)) return;
 
   for (const entry of fs.readdirSync(lib.gamesRoot, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
-    const mp = path.join(lib.gamesRoot, entry.name, 'meta.json');
+    const dir = path.join(lib.gamesRoot, entry.name);
+    const mp = path.join(dir, 'meta.json');
     if (!fs.existsSync(mp)) continue;
-    let meta;
-    try { meta = JSON.parse(fs.readFileSync(mp, 'utf8')); } catch { continue; }
-    if (!meta || typeof meta.id !== 'string' || typeof meta.title !== 'string') continue;
+    let meta = null;
+    let recovered = false;
+    try {
+      meta = JSON.parse(fs.readFileSync(mp, 'utf8'));
+    } catch {
+      // Damaged meta.json: fall back to the backup written by the last good save.
+      try { meta = JSON.parse(fs.readFileSync(`${mp}.bak`, 'utf8')); recovered = Boolean(meta); } catch { meta = null; }
+    }
+    if (!meta || typeof meta !== 'object' || typeof meta.id !== 'string' || typeof meta.title !== 'string') {
+      lib.problems.push({ folder: entry.name, reason: recovered ? 'backup unreadable' : 'meta.json unreadable' });
+      continue;
+    }
+    if (recovered) lib.problems.push({ folder: entry.name, reason: 'meta.json was damaged; restored from meta.json.bak' });
 
     const game = {
       id: meta.id,
       folder: entry.name,
       title: meta.title.trim().slice(0, 80) || 'Untitled',
-      genre: VALID_GENRES.includes(meta.genre) ? meta.genre : 'Adventure',
+      genre: isValidGenre(meta.genre) ? meta.genre : 'Adventure',
       theme: VALID_THEMES.includes(meta.theme) ? meta.theme : 'neon',
       description: typeof meta.description === 'string' ? meta.description : '',
       notes: typeof meta.notes === 'string' ? meta.notes : '',
       rating: sanitizeRating(meta.rating),
       tags: sanitizeTags(meta.tags),
+      status: sanitizeStatus(meta.status),
       hidden: Boolean(meta.hidden),
       bgFocus: sanitizeFocus(meta.bgFocus),
       pfpFocus: sanitizeFocus(meta.pfpFocus),
@@ -333,11 +396,58 @@ function sanitizeExtraPaths(list) {
   return out;
 }
 
+/** Rename a tag on every game that has it. Returns how many games changed. */
+function renameTag(oldName, newName) {
+  const from = String(oldName || '').trim().toLowerCase();
+  const to = String(newName || '').trim().slice(0, 24);
+  if (!from || !to) return 0;
+  let changed = 0;
+  for (const game of lib.games) {
+    if (!game.tags.some((t) => t.toLowerCase() === from)) continue;
+    game.tags = sanitizeTags(game.tags.map((t) => (t.toLowerCase() === from ? to : t)));
+    saveGame(game);
+    changed += 1;
+  }
+  return changed;
+}
+
+/** Remove a tag from every game. Returns how many games changed. */
+function deleteTag(name) {
+  const key = String(name || '').trim().toLowerCase();
+  if (!key) return 0;
+  let changed = 0;
+  for (const game of lib.games) {
+    if (!game.tags.some((t) => t.toLowerCase() === key)) continue;
+    game.tags = game.tags.filter((t) => t.toLowerCase() !== key);
+    saveGame(game);
+    changed += 1;
+  }
+  return changed;
+}
+
+/** Move every game's "from" tag onto "to" (which may already exist). Returns games changed. */
+function mergeTags(fromName, toName) {
+  const from = String(fromName || '').trim().toLowerCase();
+  const to = String(toName || '').trim().slice(0, 24);
+  if (!from || !to || from === to.toLowerCase()) return 0;
+  let changed = 0;
+  for (const game of lib.games) {
+    if (!game.tags.some((t) => t.toLowerCase() === from)) continue;
+    const next = game.tags.map((t) => (t.toLowerCase() === from ? to : t));
+    game.tags = sanitizeTags(next);
+    saveGame(game);
+    changed += 1;
+  }
+  return changed;
+}
+
 module.exports = {
   sanitizeExtraPaths, MAX_EXTRA_PATHS,
-  lib, GAME_FOLDER_NAME, VALID_GENRES, VALID_THEMES, MAX_TAGS,
+  lib, GAME_FOLDER_NAME, VALID_GENRES, VALID_THEMES, VALID_STATUSES, MAX_TAGS, MAX_CUSTOM_GENRES,
   dateKey, safeFolderName, uniqueFolderName, gameDir, byId, requireFolder,
-  sanitizeHistory, sanitizeTags, sanitizeRating, sanitizeFocus, DEFAULT_FOCUS, totalSecondsOf,
-  serialize, saveGame, renameFolderForTitle, setImage, clearImage,
+  sanitizeHistory, sanitizeTags, sanitizeRating, sanitizeFocus, sanitizeStatus, DEFAULT_FOCUS, totalSecondsOf,
+  setCustomGenres, allGenres, isValidGenre,
+  renameTag, deleteTag, mergeTags,
+  serialize, thumbDataUrl, saveGame, renameFolderForTitle, setImage, clearImage,
   loadGamesFromDisk, activateGamesRoot
 };

@@ -12,8 +12,35 @@ function exportLibrary(parentDir) {
   let dest = path.join(parentDir, `Game Lord backup ${dateKey()}`);
   let n = 2;
   while (fs.existsSync(dest)) dest = path.join(parentDir, `Game Lord backup ${dateKey()} (${n++})`);
-  fs.cpSync(lib.gamesRoot, dest, { recursive: true, errorOnExist: true, force: false });
+  // The PIN hash stays out of the backup: it protects this computer's vault, not the games.
+  const vault = path.join(path.resolve(lib.gamesRoot), 'vault.json');
+  fs.cpSync(lib.gamesRoot, dest, {
+    recursive: true, errorOnExist: true, force: false,
+    filter: (src) => path.resolve(src) !== vault && !/\.bak$|\.tmp$|\.new$/.test(src)
+  });
   return dest;
+}
+
+const csvCell = (value) => {
+  const text = String(value ?? '');
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+};
+
+/**
+ * Every day of playtime as CSV rows: date, game, genre, source, seconds.
+ * Hidden games are left out unless `includeHidden` is set (the stats unlock).
+ */
+function exportStatsCsv(includeHidden) {
+  if (!lib.gamesRoot) throw new Error('The Game folder has not been created yet.');
+  const rows = [['date', 'game', 'genre', 'source', 'seconds']];
+  for (const game of lib.games) {
+    if (game.hidden && !includeHidden) continue;
+    const keys = Object.keys(game.history || {}).filter((k) => game.history[k] > 0).sort();
+    for (const key of keys) {
+      rows.push([key, game.title, game.genre, game.source, Math.floor(game.history[key])]);
+    }
+  }
+  return rows.map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
 
 /**
@@ -50,4 +77,4 @@ function importLibrary(sourceDir) {
   return imported;
 }
 
-module.exports = { exportLibrary, importLibrary };
+module.exports = { exportLibrary, importLibrary, exportStatsCsv };

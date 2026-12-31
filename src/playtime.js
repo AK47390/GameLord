@@ -16,7 +16,7 @@
 
 const path = require('path');
 const fs = require('fs');
-const { spawn, execFile } = require('child_process');
+const { spawn } = require('child_process');
 const { dateKey, saveGame, byId } = require('./library');
 const { listFolderExecutables } = require('./scan');
 
@@ -53,37 +53,121 @@ function normalizeProcess(row) {
 }
 
 /**
+ * One long-lived PowerShell process answers "poll" requests on stdin, so polling does not pay the
+ * cost of starting PowerShell and loading .NET every few seconds. The worker runs the same query
+ * the old one-shot call did and writes one JSON line per request.
+ */
+const PS_POLL_SCRIPT = [
+  "$ErrorActionPreference = 'SilentlyContinue'",
+  'try {',
+  "  if (-not ('GameLord.Win32' -as [type])) { Add-Type -Namespace GameLord -Name Win32 -MemberDefinition '[DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);' }",
+  '} catch {}',
+  'while ($true) {',
+  '  $line = [Console]::In.ReadLine()',
+  '  if ($null -eq $line) { break }',
+  "  if ($line.Trim() -ne 'poll') { continue }",
+  '  $fg = 0',
+  '  try {',
+  '    $h = [GameLord.Win32]::GetForegroundWindow()',
+  '    [uint32]$p = 0',
+  '    [void][GameLord.Win32]::GetWindowThreadProcessId($h, [ref]$p)',
+  '    $fg = [int]$p',
+  '  } catch { $fg = 0 }',
+  "  $procs = @(Get-CimInstance Win32_Process | Select-Object ProcessId,Name,ExecutablePath,WorkingSetSize,KernelModeTime,UserModeTime,@{N='Created';E={ if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString('o') } else { $null } }})",
+  "  $out = [pscustomobject]@{ Foreground = $fg; Processes = $procs } | ConvertTo-Json -Compress -Depth 4",
+  '  [Console]::Out.WriteLine($out)',
+  '  [Console]::Out.Flush()',
+  '}'
+].join('\n');
+
+const POLL_TIMEOUT_MS = 20000;
+let psWorker = null; // { proc, buffer, pending, timer, dead }
+
+function startProcessWorker() {
+  const proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PS_POLL_SCRIPT],
+    { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  const worker = { proc, buffer: '', pending: null, timer: null, dead: false };
+  const fail = () => {
+    worker.dead = true;
+    clearTimeout(worker.timer);
+    worker.timer = null;
+    const pending = worker.pending;
+    worker.pending = null;
+    if (pending) pending(null);
+  };
+  proc.stdout.setEncoding('utf8');
+  proc.stdout.on('data', (chunk) => {
+    worker.buffer += chunk;
+    let cut;
+    while ((cut = worker.buffer.indexOf('\n')) >= 0) {
+      const line = worker.buffer.slice(0, cut).trim();
+      worker.buffer = worker.buffer.slice(cut + 1);
+      if (!line) continue;
+      clearTimeout(worker.timer);
+      worker.timer = null;
+      const pending = worker.pending;
+      worker.pending = null;
+      if (pending) pending(line);
+    }
+  });
+  proc.on('error', fail);
+  proc.on('exit', fail);
+  proc.stdin.on('error', () => {});
+  return worker;
+}
+
+/** Stops the watcher process. Called when the app quits, so no PowerShell is left behind. */
+function stopProcessWatcher() {
+  if (!psWorker) return;
+  const worker = psWorker;
+  psWorker = null;
+  worker.dead = true;
+  clearTimeout(worker.timer);
+  try { worker.proc.stdin.end(); } catch { /* already gone */ }
+  try { worker.proc.kill(); } catch { /* already gone */ }
+}
+
+/**
  * Calls back with every process { pid, name, path, memMB, cpuTicks, created } and the pid of the
  * foreground (in front) window's process, or 0 when that cannot be read.
  */
 function listWindowsProcesses(callback) {
-  if (process.platform !== 'win32') return callback(new Error('Process listing needs Windows.'), []);
-  const script = [
-    "$ErrorActionPreference = 'SilentlyContinue'",
-    '$fg = 0',
-    'try {',
-    "  if (-not ('GameLord.Win32' -as [type])) { Add-Type -Namespace GameLord -Name Win32 -MemberDefinition '[DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);' }",
-    '  $h = [GameLord.Win32]::GetForegroundWindow()',
-    '  [uint32]$p = 0',
-    '  [void][GameLord.Win32]::GetWindowThreadProcessId($h, [ref]$p)',
-    '  $fg = [int]$p',
-    '} catch { $fg = 0 }',
-    "$procs = @(Get-CimInstance Win32_Process | Select-Object ProcessId,Name,ExecutablePath,WorkingSetSize,KernelModeTime,UserModeTime,@{N='Created';E={ if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString('o') } else { $null } }})",
-    '[pscustomobject]@{ Foreground = $fg; Processes = $procs } | ConvertTo-Json -Compress -Depth 4'
-  ].join('\n');
-  execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
-    { windowsHide: true, timeout: 15000, maxBuffer: 32 * 1024 * 1024 }, (err, stdout) => {
-      if (err) return callback(err, [], 0);
-      let data;
-      try {
-        data = JSON.parse(String(stdout).trim() || '{}');
-      } catch {
-        return callback(new Error('Could not read the process list.'), [], 0);
-      }
-      if (Array.isArray(data)) data = { Processes: data, Foreground: 0 };
-      const rows = Array.isArray(data.Processes) ? data.Processes : (data.Processes ? [data.Processes] : []);
-      callback(null, rows.map(normalizeProcess).filter(Boolean), Number(data.Foreground) || 0);
-    });
+  if (process.platform !== 'win32') return callback(new Error('Process listing needs Windows.'), [], 0);
+  if (!psWorker || psWorker.dead) {
+    try { psWorker = startProcessWorker(); } catch {
+      return callback(new Error('Could not start the process watcher.'), [], 0);
+    }
+  }
+  const worker = psWorker;
+  const finish = (line) => {
+    if (!line) return callback(new Error('The process watcher stopped. It will restart on the next poll.'), [], 0);
+    let data;
+    try {
+      data = JSON.parse(line);
+    } catch {
+      return callback(new Error('Could not read the process list.'), [], 0);
+    }
+    if (Array.isArray(data)) data = { Processes: data, Foreground: 0 };
+    const rows = Array.isArray(data.Processes) ? data.Processes : (data.Processes ? [data.Processes] : []);
+    callback(null, rows.map(normalizeProcess).filter(Boolean), Number(data.Foreground) || 0);
+  };
+  worker.pending = finish;
+  worker.timer = setTimeout(() => {
+    if (worker.pending !== finish) return;
+    worker.dead = true;
+    worker.pending = null;
+    try { worker.proc.kill(); } catch { /* already gone */ }
+    callback(new Error('The process watcher did not answer. It will restart on the next poll.'), [], 0);
+  }, POLL_TIMEOUT_MS);
+  try {
+    worker.proc.stdin.write('poll\n');
+  } catch {
+    clearTimeout(worker.timer);
+    worker.timer = null;
+    worker.pending = null;
+    worker.dead = true;
+    callback(new Error('Could not ask for the process list.'), [], 0);
+  }
 }
 
 /** True when a file path is inside the folder `dir` (Windows paths, case-insensitive). */
@@ -430,12 +514,13 @@ function launch(game) {
 
 /** Called when the app is closing so the running session is saved. */
 function stopAndSave() {
+  stopProcessWatcher();
   if (activeLaunch) finish('the app was closed');
 }
 
 module.exports = {
   setNotifier, setProcessLister, getActiveSession, monitorSnapshot,
-  recordSession, launch, stopAndSave,
+  recordSession, launch, stopAndSave, stopProcessWatcher,
   // exported for tests
   isUnder, cpuPercent, nextState, normalizeProcess, addMinuteSample, minuteList, pollNow: tick,
   HANDOFF_WAIT_MS, GRACE_MS

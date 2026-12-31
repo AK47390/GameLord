@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   toggleFullscreen: () => ipcRenderer.invoke('window-toggle-fullscreen'),
   closeWindow: () => ipcRenderer.invoke('window-close'),
   confirmClose: () => ipcRenderer.invoke('window-confirm-close'),
+  cancelClose: () => ipcRenderer.invoke('window-cancel-close'),
   getWindowState: () => ipcRenderer.invoke('get-window-state'),
   onWindowState: on('window-state'),
   onWindowClosing: on('window-closing'),
@@ -24,10 +25,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
   removeGame: (id) => ipcRenderer.invoke('remove-game', id),
   setFavorite: (id, value) => ipcRenderer.invoke('set-favorite', id, value),
   extractExeIcon: (id) => ipcRenderer.invoke('extract-exe-icon', id),
+  getLibraryProblems: () => ipcRenderer.invoke('get-library-problems'),
+  getThumbData: (id) => ipcRenderer.invoke('get-thumb-data', id),
+  getGameSessions: (id) => ipcRenderer.invoke('get-game-sessions', id),
+  setDayPlaytime: (id, key, seconds) => ipcRenderer.invoke('set-day-playtime', id, key, seconds),
+  renameTag: (from, to) => ipcRenderer.invoke('rename-tag', from, to),
+  deleteTag: (tag) => ipcRenderer.invoke('delete-tag', tag),
+  mergeTag: (from, to) => ipcRenderer.invoke('merge-tag', from, to),
+  getCustomGenres: () => ipcRenderer.invoke('get-custom-genres'),
+  setCustomGenres: (list) => ipcRenderer.invoke('set-custom-genres', list),
 
   // launching and tracking
   launchGame: (id) => ipcRenderer.invoke('launch-game', id),
   getActiveSession: () => ipcRenderer.invoke('get-active-session'),
+  onPlaytimeStarted: on('playtime-started'),
   onPlaytimeUpdated: on('playtime-updated'),
   onPlaytimeSaved: on('playtime-saved'),
   onPlaytimePhase: on('playtime-phase'),
@@ -37,6 +48,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   pickExecutable: () => ipcRenderer.invoke('pick-executable'),
   pickFolder: () => ipcRenderer.invoke('pick-folder'),
   pickImage: () => ipcRenderer.invoke('pick-image'),
+  resolveShortcut: (filePath) => ipcRenderer.invoke('resolve-shortcut', filePath),
   getGamesFolder: () => ipcRenderer.invoke('get-games-folder'),
   openGamesFolder: () => ipcRenderer.invoke('open-games-folder'),
 
@@ -48,5 +60,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // folder scan and backups
   scanFolder: () => ipcRenderer.invoke('scan-folder'),
   exportBackup: () => ipcRenderer.invoke('export-backup'),
-  importBackup: () => ipcRenderer.invoke('import-backup')
+  importBackup: () => ipcRenderer.invoke('import-backup'),
+  exportStats: (includeHidden) => ipcRenderer.invoke('export-stats', includeHidden)
 });

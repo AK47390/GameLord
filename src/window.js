@@ -1,12 +1,14 @@
 'use strict';
 
 const path = require('path');
-const { BrowserWindow } = require('electron');
+const { BrowserWindow, screen } = require('electron');
+const { readConfig, writeConfig } = require('./config');
 
 let mainWindow = null;
 let monitorWindow = null;
-let allowClose = false;
-const FORCE_CLOSE_MS = 2500; // the renderer's fade-out takes about 240 ms
+let closeRequested = false;
+let closeTimer = null;
+const FORCE_CLOSE_MS = 30000; // the renderer may be showing a "still playing" confirmation
 
 function getWindow() { return mainWindow; }
 
@@ -42,7 +44,7 @@ function openMonitor() {
       preload: path.join(__dirname, '..', 'monitor-preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      sandbox: true
     }
   });
   monitorWindow.once('ready-to-show', () => monitorWindow && monitorWindow.show());
@@ -62,14 +64,65 @@ function sendToMonitor(channel, payload) {
   if (monitorIsOpen()) monitorWindow.webContents.send(channel, payload);
 }
 
-/** Let the renderer finish its fade-out, then really close. */
+/* ---------- window state: size, position and fullscreen survive a restart ---------- */
+
+function saveWindowState() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const fullscreen = mainWindow.isFullScreen();
+  const maximized = mainWindow.isMaximized();
+  const bounds = fullscreen || maximized ? mainWindow.getNormalBounds() : mainWindow.getBounds();
+  const value = {
+    x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height,
+    fullscreen, maximized
+  };
+  try { writeConfig({ ...readConfig(), window: value }); } catch { /* not fatal */ }
+}
+
+let saveTimer = null;
+function scheduleSaveWindowState() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveWindowState, 400);
+}
+
+/** The saved window state, if it is sane and still on a screen. */
+function savedWindowState() {
+  const saved = readConfig().window;
+  if (!saved || typeof saved !== 'object') return null;
+  const { x, y, width, height } = saved;
+  if (![x, y, width, height].every(Number.isFinite)) return null;
+  if (width < 400 || height < 300) return null;
+  try {
+    const area = screen.getDisplayMatching({ x, y, width, height }).workArea;
+    const visible = x + width > area.x && y + height > area.y && x < area.x + area.width && y < area.y + area.height;
+    if (!visible) return null;
+  } catch { /* screen unavailable: fall back to the default window */ }
+  return saved;
+}
+
+/* ---------- closing: the renderer answers window-closing, then confirms ---------- */
+
+/** Really close the window. Safe to call more than once. */
 function confirmClose() {
-  allowClose = true;
-  if (mainWindow) mainWindow.close();
+  if (closeRequested) return;
+  closeRequested = true;
+  clearTimeout(closeTimer);
+  closeTimer = null;
+  saveWindowState();
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy(); // skips 'close', so no loop
+}
+
+/** The renderer decided to stay open (for example: a game is still running). */
+function cancelClose() {
+  if (closeRequested) return;
+  clearTimeout(closeTimer);
+  closeTimer = null;
 }
 
 function createWindow() {
-  mainWindow = new BrowserWindow({
+  closeRequested = false;
+  closeTimer = null;
+  const saved = savedWindowState();
+  const options = {
     width: 1280,
     height: 820,
     minWidth: 980,
@@ -86,22 +139,47 @@ function createWindow() {
       preload: path.join(__dirname, '..', 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      sandbox: true
     }
-  });
+  };
+  if (saved) {
+    options.x = saved.x;
+    options.y = saved.y;
+    options.width = Math.max(options.minWidth, Math.round(saved.width));
+    options.height = Math.max(options.minHeight, Math.round(saved.height));
+    options.fullscreen = Boolean(saved.fullscreen);
+  }
+
+  mainWindow = new BrowserWindow(options);
+  if (saved && saved.maximized && !saved.fullscreen) {
+    mainWindow.once('ready-to-show', () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.maximize(); });
+  }
 
   mainWindow.once('ready-to-show', () => mainWindow.show());
-  mainWindow.on('enter-full-screen', () => sendToRenderer('window-state', { fullscreen: true }));
-  mainWindow.on('leave-full-screen', () => sendToRenderer('window-state', { fullscreen: false }));
+  mainWindow.on('enter-full-screen', () => { sendToRenderer('window-state', { fullscreen: true }); scheduleSaveWindowState(); });
+  mainWindow.on('leave-full-screen', () => { sendToRenderer('window-state', { fullscreen: false }); scheduleSaveWindowState(); });
+  mainWindow.on('resize', scheduleSaveWindowState);
+  mainWindow.on('move', scheduleSaveWindowState);
+  mainWindow.on('maximize', scheduleSaveWindowState);
+  mainWindow.on('unmaximize', scheduleSaveWindowState);
   mainWindow.on('close', (e) => {
-    if (allowClose) return;
+    if (closeRequested) return;
     e.preventDefault();
+    if (closeTimer) return;
     sendToRenderer('window-closing');
-    // If the page never answers (for example, it is frozen), still close after a short wait.
-    setTimeout(() => confirmClose(), FORCE_CLOSE_MS);
+    // The renderer answers with window-confirm-close or window-cancel-close. If it never answers
+    // (for example, the page is frozen), close after a while anyway so the app is not stuck.
+    closeTimer = setTimeout(() => confirmClose(), FORCE_CLOSE_MS);
   });
-  mainWindow.on('closed', () => { mainWindow = null; });
+  mainWindow.on('closed', () => {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    mainWindow = null;
+  });
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 }
 
-module.exports = { createWindow, getWindow, sendToRenderer, windowFrom, confirmClose, openMonitor, closeMonitor, minimizeMonitor, sendToMonitor };
+module.exports = {
+  createWindow, getWindow, sendToRenderer, windowFrom, confirmClose, cancelClose,
+  openMonitor, closeMonitor, minimizeMonitor, sendToMonitor
+};

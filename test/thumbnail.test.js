@@ -44,6 +44,9 @@ test('a WebP background that the system cannot decode still gets a thumbnail', (
   assert.equal(game.thumb, 'thumb.webp');
   assert.ok(fs.existsSync(path.join(library.gameDir(game), game.thumb)), 'thumbnail file written');
   const shaped = library.serialize(game);
-  assert.ok(shaped.thumbDataUrl && shaped.thumbDataUrl.startsWith('data:image/webp;base64,'), 'renderer receives the thumbnail');
+  assert.ok(shaped.thumbUrl && shaped.thumbUrl.startsWith('file:///'), 'renderer gets a link to the thumbnail');
+  assert.ok(!('thumbDataUrl' in shaped), 'the library list stays free of base64 thumbnails');
+  const data = library.thumbDataUrl(game);
+  assert.ok(data && data.startsWith('data:image/webp;base64,'), 'the pixels can still be read on request');
   fs.rmSync(root, { recursive: true, force: true });
 });
