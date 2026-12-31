@@ -34,6 +34,8 @@ It is built from the Game Lord "Archive" concept: Home, All games, Favorites, an
   monitor when a game starts* on in Settings to show it automatically.
 - **Scan a folder for games.** Settings → *Scan a folder for games* finds `.exe` files (and `.lnk` shortcuts, which
   resolve to the game they point at). Review the list, then add only the ones you approve.
+- **Vault.** Hide a game from the library behind a PIN. The Vault hides games inside the app; the files themselves
+  stay in the Game folder, so it is a privacy screen, not encryption.
 - **Backups.** Settings → *Export backup* copies the whole Game folder. *Import backup* adds games from a backup
   (games that clash with an existing id get a new one). The Vault PIN file is never part of a backup.
 - **Launchers.** If a game starts through a launcher that exits right away, Game Lord keeps tracking until the
