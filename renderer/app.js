@@ -1055,6 +1055,11 @@ function navigate(route) {
   }
   const changed = route !== state.route;
   $('openSettings').classList.remove('active');
+  // Multi-select belongs to the library pages: leaving them ends it.
+  if (route !== 'games' && route !== 'favorites') {
+    state.selectMode = false;
+    state.selected.clear();
+  }
   state.route = route;
   if (location.hash !== `#${route}`) location.hash = route;
   window.scrollTo({ top: 0, behavior: 'auto' });
