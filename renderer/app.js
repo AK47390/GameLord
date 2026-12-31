@@ -13,6 +13,7 @@ const fileUrl = (p) => 'file:///' + String(p).replace(/\\/g, '/').replace(/^\/+/
 const errorText = (err) => String(err && err.message ? err.message : err);
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 const DEFAULT_FOCUS = { x: 50, y: 50, zoom: 1 };
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const VALID_ROUTES = ['home', 'games', 'favorites', 'playtime', 'vault'];
 const PAGE_FOR_ROUTE = { home: 'homePage', games: 'libraryPage', favorites: 'libraryPage', playtime: 'playtimePage', vault: 'vaultPage' };
@@ -28,6 +29,7 @@ const state = {
   layout: 'grid',
   chartDays: 7,        // 7, 30, or 0 for all time
   detailChartDays: 7,
+  dayKey: null,        // day shown in the day breakdown; null follows today
   vaultUnlocked: false, // lasts until the app closes or the user locks it
   statsUnlocked: false  // shows hidden games in playtime
 };
@@ -98,6 +100,43 @@ function chartRangeDays() {
   const start = new Date(`${first}T12:00:00`);
   const days = Math.round((dayOffset(0) - start) / 86400000) + 1;
   return Math.min(730, Math.max(7, days));
+}
+
+/* ---------- day breakdown: which games were played on one day ---------- */
+/** The day the breakdown shows: today unless the user picked another one. */
+function currentDayKey() {
+  return state.dayKey || dateKey();
+}
+/** The first day with any playtime in the visible games, or ''. */
+function earliestPlayedKey() {
+  let first = '';
+  statsGames().forEach((g) => Object.keys(g.history).forEach((k) => {
+    if (g.history[k] > 0 && (!first || k < first)) first = k;
+  }));
+  return first;
+}
+/** Games played on `key`, most played first. The running session counts towards today. */
+function dayBreakdown(key) {
+  const today = dateKey();
+  const rows = [];
+  for (const game of statsGames()) {
+    let seconds = game.history[key] || 0;
+    if (key === today && activeSession && activeSession.gameId === game.id) seconds += Math.floor(liveMs() / 1000);
+    if (seconds > 0) rows.push({ game, seconds });
+  }
+  rows.sort((a, b) => b.seconds - a.seconds || a.game.title.localeCompare(b.game.title));
+  return { key, rows, total: rows.reduce((sum, row) => sum + row.seconds, 0) };
+}
+function dayTitle(key) {
+  const today = dateKey();
+  if (key === today) return 'Games played today';
+  if (key === dateKey(dayOffset(-1))) return 'Games played yesterday';
+  const d = new Date(`${key}T12:00:00`);
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  const pretty = d.toLocaleDateString('en', {
+    weekday: 'short', month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' })
+  });
+  return `Games played ${pretty}`;
 }
 function lastPlayedKey(game) {
   return Object.keys(game.history).filter((k) => game.history[k] > 0).sort().pop() || '';
@@ -399,9 +438,13 @@ function renderChart(containerId, options = {}) {
       ? (today ? 'Today' : day.date.toLocaleDateString('en', { weekday: 'short' }))
       : ((index % step === 0 || today) ? (today ? 'Today' : day.date.getDate()) : '');
     const tip = `${day.date.toLocaleDateString('en', { weekday: 'short', month: 'short', day: 'numeric' })} · ${formatDuration(day.seconds)}`;
+    // Whole-library charts can pick a day to show its games in the day breakdown.
+    const pickable = !options.gameId;
+    const picked = pickable && day.key === currentDayKey();
+    const pick = pickable ? ` data-day-key="${day.key}" role="button" aria-pressed="${picked}"` : '';
     return {
-      bar: `<div class="bar-column"><div class="chart-bar ${today ? 'today' : ''} ${day.seconds === 0 ? 'zero' : ''}"
-        style="height:${height}%" tabindex="0" aria-label="${esc(tip)}"><span class="bar-tooltip">${esc(tip)}</span></div></div>`,
+      bar: `<div class="bar-column"><div class="chart-bar ${today ? 'today' : ''} ${day.seconds === 0 ? 'zero' : ''} ${picked ? 'selected' : ''}"
+        style="height:${height}%" tabindex="0" aria-label="${esc(tip)}"${pick}><span class="bar-tooltip">${esc(tip)}</span></div></div>`,
       label: `<span>${label}</span>`
     };
   });
@@ -424,7 +467,7 @@ function renderTimeline() {
   const days = chartRangeDays();
   const series = getSeries(days);
   // Each point is that day's own playtime, so yesterday's hours never carry into today.
-  const points = series.map((d) => ({ date: d.date, seconds: d.seconds }));
+  const points = series.map((d) => ({ date: d.date, key: d.key, seconds: d.seconds }));
   const grandTotal = points.reduce((sum, p) => sum + p.seconds, 0);
 
   const W = 900, H = 340, padL = 70, padR = 24, padT = 22, padB = 44;
@@ -455,7 +498,15 @@ function renderTimeline() {
   const area = `${line} L${x(points.length - 1).toFixed(1)},${(H - padB).toFixed(1)} L${x(0).toFixed(1)},${(H - padB).toFixed(1)} Z`;
   const dots = points.map((p, i) => {
     const tip = `${p.date.toLocaleDateString('en', { month: 'short', day: 'numeric' })} · ${formatDuration(p.seconds)} played`;
-    return `<circle cx="${coords[i][0].toFixed(1)}" cy="${coords[i][1].toFixed(1)}" r="${points.length > 60 ? 2 : 3.5}" class="tl-dot"><title>${esc(tip)}</title></circle>`;
+    const cx = coords[i][0].toFixed(1);
+    const cy = coords[i][1].toFixed(1);
+    const picked = p.key === currentDayKey();
+    // The dot can be picked: it shows that day's games in the day breakdown.
+    return `<g class="tl-point ${picked ? 'selected' : ''}" data-day-key="${p.key}">
+      <circle cx="${cx}" cy="${cy}" r="12" class="tl-hit"><title>${esc(tip)}</title></circle>
+      <circle cx="${cx}" cy="${cy}" r="${points.length > 60 ? 2 : 3.5}" class="tl-dot" tabindex="0" role="button"
+        aria-pressed="${picked}" aria-label="${esc(tip)}. Show the games played that day."></circle>
+    </g>`;
   }).join('');
 
   $('timelineSubtitle').textContent = `Last ${days} days · ${formatDuration(grandTotal)} total`;
@@ -524,6 +575,111 @@ function updatePlaytimeStats() {
   $('statToday').textContent = formatDuration(getSeries(1)[0].seconds);
 }
 
+/* ---------- day breakdown: the games played on the chosen day ---------- */
+function dayRow(game, seconds, maximum) {
+  const id = esc(game.id);
+  const title = esc(game.title);
+  return `<div class="breakdown-row day-row">
+    <div class="breakdown-game">
+      <div class="mini-art">${cover(game, `day-${game.id}`)}</div>
+      <div><button type="button" data-details="${id}">${title}</button><p>${esc(game.genre)} · ${sourceLabel(game.source)}${game.hidden ? ' · Vault' : ''}</p></div>
+    </div>
+    <div class="breakdown-track"><div class="breakdown-fill" data-day-fill="${id}" style="width:${Math.max(2, seconds / maximum * 100)}%"></div></div>
+    <span class="breakdown-time" data-day-total="${id}">${formatDuration(seconds)}</span>
+    <button type="button" class="card-details" data-details="${id}" aria-label="Open ${title}">${icon('arrow-up-right')}</button>
+  </div>`;
+}
+
+function renderDayCard() {
+  const key = currentDayKey();
+  const today = dateKey();
+  const first = earliestPlayedKey();
+  const breakdown = dayBreakdown(key);
+  const maximum = Math.max(1, ...breakdown.rows.map((row) => row.seconds));
+
+  $('dayTitle').textContent = dayTitle(key);
+  const dateInput = $('dayDate');
+  dateInput.max = today;
+  if (dateInput.value !== key) dateInput.value = key;
+  $('dayPrev').disabled = !first || key <= first;
+  $('dayNext').disabled = key >= today;
+  $('dayToday').hidden = key === today;
+  $('dayTotal').textContent = formatDuration(breakdown.total);
+  $('dayCount').textContent = breakdown.rows.length
+    ? `${breakdown.rows.length} ${breakdown.rows.length === 1 ? 'game' : 'games'} played`
+    : 'No games played';
+  $('dayRows').innerHTML = breakdown.rows.length
+    ? breakdown.rows.map((row) => dayRow(row.game, row.seconds, maximum)).join('')
+    : `<div class="day-empty"><p>No games were played on this day.</p>
+        <p class="counter-note">${key === today
+          ? 'Start a game from Game Lord and its time will appear here while it runs.'
+          : 'Pick another day in the chart above, or use the arrows.'}</p></div>`;
+  markSelectedDay();
+}
+
+/** Highlight the chosen day in the charts. Called without redrawing them. */
+function markSelectedDay() {
+  const key = currentDayKey();
+  document.querySelectorAll('#playtimePage [data-day-key]').forEach((el) => {
+    const on = el.dataset.dayKey === key;
+    el.classList.toggle('selected', on);
+    const button = el.matches('[role="button"]') ? el : el.querySelector('[role="button"]');
+    if (button) button.setAttribute('aria-pressed', String(on));
+  });
+}
+
+/** While a session runs, refresh today's numbers in place so nothing loses focus or hover. */
+function updateDayLive() {
+  const key = currentDayKey();
+  if (key !== dateKey()) return; // only today's numbers move while a game runs
+  const breakdown = dayBreakdown(key);
+  const shown = new Map([...document.querySelectorAll('#dayRows [data-day-total]')].map((el) => [el.dataset.dayTotal, el]));
+  if (shown.size !== breakdown.rows.length) { renderDayCard(); return; }
+  $('dayTotal').textContent = formatDuration(breakdown.total);
+  $('dayCount').textContent = `${breakdown.rows.length} ${breakdown.rows.length === 1 ? 'game' : 'games'} played`;
+  const maximum = Math.max(1, ...breakdown.rows.map((row) => row.seconds));
+  breakdown.rows.forEach((row) => {
+    const el = shown.get(row.game.id);
+    if (!el) { renderDayCard(); return; }
+    el.textContent = formatDuration(row.seconds);
+    const fill = document.querySelector(`#dayRows [data-day-fill="${CSS.escape(row.game.id)}"]`);
+    if (fill) fill.style.width = `${Math.max(2, row.seconds / maximum * 100)}%`;
+  });
+}
+
+function announceDay() {
+  const key = currentDayKey();
+  const breakdown = dayBreakdown(key);
+  $('dayLive').textContent = `${dayTitle(key)}: ${formatDuration(breakdown.total)} across `
+    + `${breakdown.rows.length} ${breakdown.rows.length === 1 ? 'game' : 'games'}.`;
+}
+
+function scrollDayCardIntoView() {
+  const card = $('dayCard');
+  if (card) card.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+}
+
+/** Show one day in the breakdown. Picking a day in a chart jumps to the card. */
+function selectDay(key, { focusTitle = false, scroll = false } = {}) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(key || ''))) return;
+  const today = dateKey();
+  state.dayKey = key >= today ? null : key;
+  if (state.route !== 'playtime') navigate('playtime');
+  else renderDayCard();
+  announceDay();
+  if (scroll) scrollDayCardIntoView();
+  if (focusTitle) $('dayTitle').focus({ preventScroll: true });
+}
+
+function shiftDay(delta) {
+  const d = new Date(`${currentDayKey()}T12:00:00`);
+  d.setDate(d.getDate() + delta);
+  const next = dateKey(d);
+  const first = earliestPlayedKey();
+  if (delta < 0 && first && next < first) return; // nothing was recorded before that day
+  selectDay(next);
+}
+
 function renderStatsToolbar() {
   const hidden = vaultGames().length;
   $('statsScope').textContent = state.statsUnlocked
@@ -560,6 +716,7 @@ function renderPlaytime() {
   renderTimeline();
   document.querySelectorAll('[data-chart-days]').forEach((b) =>
     b.classList.toggle('active', Number(b.dataset.chartDays) === state.chartDays));
+  renderDayCard();
   renderQuestLog();
   renderBreakdown();
 }
@@ -783,6 +940,7 @@ function updateSessionUI() {
   if (state.route === 'playtime') {
     updatePlaytimeStats();
     renderQuestLog();
+    updateDayLive();
   }
   if ($('detailSessionTimer') && $('detailStatus') && currentGameId) {
     const running = activeSession && activeSession.gameId === currentGameId;
@@ -1536,6 +1694,7 @@ function resetLibraryFilters() {
 
 document.addEventListener('click', (event) => {
   let el;
+  if ((el = event.target.closest('[data-day-key]'))) { selectDay(el.dataset.dayKey, { scroll: true }); return; }
   if ((el = event.target.closest('[data-go]'))) { navigate(el.dataset.go); return; }
   if ((el = event.target.closest('[data-tag]'))) {
     resetLibraryFilters();
@@ -1615,6 +1774,14 @@ $('statsUnlock').addEventListener('click', () => {
   } else {
     requestAccess('stats');
   }
+});
+
+$('dayPrev').addEventListener('click', () => shiftDay(-1));
+$('dayNext').addEventListener('click', () => shiftDay(1));
+$('dayToday').addEventListener('click', () => selectDay(dateKey()));
+$('dayDate').addEventListener('change', (e) => {
+  const value = e.target.value;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) selectDay(value);
 });
 
 $('pinForm').addEventListener('submit', submitPin);
@@ -1809,6 +1976,15 @@ document.addEventListener('keydown', (event) => {
     if (top === 'confirmLayer') settleConfirm(false);
     else if (top && top !== 'setupLayer') closeLayer(top);
     return;
+  }
+  // Enter or Space on a chart bar or timeline point picks that day.
+  if ((event.key === 'Enter' || event.key === ' ') && event.target instanceof Element) {
+    const pick = event.target.closest('[data-day-key]');
+    if (pick) {
+      event.preventDefault();
+      selectDay(pick.dataset.dayKey, { focusTitle: true, scroll: true });
+      return;
+    }
   }
   // Keep Tab inside the open layer, so keyboard users never land behind it.
   if (event.key === 'Tab' && topLayer()) {

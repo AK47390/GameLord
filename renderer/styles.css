@@ -802,6 +802,82 @@ textarea::placeholder { color: #647a98; }
 .breakdown-fill { height: 100%; background: linear-gradient(90deg, #356bc1, #8db8ff); border-radius: 5px; }
 .breakdown-time { color: #b7c8e1; text-align: right; font-size: 11px; font-variant-numeric: tabular-nums; }
 
+/* Day breakdown: the games played on the chosen day */
+.day-card {
+  margin-top: 21px;
+  padding: 21px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  scroll-margin-top: 24px;
+}
+.day-head { flex-wrap: wrap; }
+#dayTitle:focus { outline: none; }
+.day-picker { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.day-step {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: #a9bbd6;
+  background: #0d1420;
+  border: 1px solid #2b374a;
+  border-radius: 8px;
+}
+.day-step .icon { width: 15px; height: 15px; }
+.day-step:hover:not(:disabled) { color: #dbe8ff; background: #16233a; border-color: #3d5273; }
+.day-step:disabled { opacity: .35; cursor: default; }
+.day-date {
+  width: 146px;
+  height: 30px;
+  padding: 0 8px;
+  color: #dbe8ff;
+  background: #0d1420;
+  border: 1px solid #2b374a;
+  border-radius: 8px;
+  font-size: 10px;
+  color-scheme: dark;
+}
+.day-date:hover { border-color: #3d5273; }
+.day-today { font-size: 10px; }
+.day-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 16px;
+  padding: 12px 16px;
+  background: #0d1420;
+  border: 1px solid #232e41;
+  border-radius: 10px;
+}
+.day-summary .small-label { display: block; }
+.day-total {
+  display: block;
+  margin-top: 3px;
+  font-size: 22px;
+  line-height: 1.15;
+  letter-spacing: -.5px;
+  font-variant-numeric: tabular-nums;
+}
+.day-count { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.day-rows { margin-top: 4px; }
+.day-empty { padding: 26px 8px 8px; text-align: center; }
+.day-empty p { color: #b9c7dd; font-size: 12px; }
+.day-empty .counter-note { margin-top: 5px; }
+
+/* Picking a day in the charts: the day breakdown follows the pick */
+.chart-bar[data-day-key] { cursor: pointer; }
+.chart-bar.selected { outline: 2px solid #9fc4ff; outline-offset: 2px; }
+.tl-point { cursor: pointer; }
+.tl-hit { fill: transparent; }
+.tl-dot { cursor: pointer; }
+.tl-point:hover .tl-dot { fill: #fff; }
+.tl-point.selected .tl-dot { fill: #fff; stroke: #e7bb69; stroke-width: 2.4; }
+.tl-point:focus { outline: none; }
+.tl-point:focus-visible .tl-dot { stroke: #fff; stroke-width: 2.4; }
+
 /* Dialogs */
 dialog {
   width: min(600px, calc(100vw - 32px));
@@ -1066,6 +1142,8 @@ dialog::backdrop { background: #03060cd9; backdrop-filter: blur(6px); }
   .stat-icon { display: none; }
   .chart-card, .counter-card, .breakdown-card { padding: 17px; }
   .chart-heading { flex-wrap: wrap; }
+  .day-card { padding: 17px; }
+  .day-date { width: 132px; }
   .breakdown-row { grid-template-columns: minmax(0, 1fr) 65px 20px; }
   .mini-art { width: 39px; height: 33px; }
   .detail-content { padding: 20px; }

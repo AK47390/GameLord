@@ -12,7 +12,9 @@ It is built from the Game Lord "Archive" concept: Home, All games, Favorites, an
 - **Name, picture, and background.** Every game can be renamed, given a profile picture, and a background image.
 - **Real launching.** Set a game's executable (`.exe`, `.bat`, `.cmd`) and press **Play**. Playtime is tracked
   automatically and saved when the process exits.
-- **Playtime statistics.** Daily charts (7 and 30 days), today / last 7 days / all-time totals, and a per-game breakdown.
+- **Playtime statistics.** Daily charts (7 and 30 days), today / last 7 days / all-time totals, a per-game breakdown,
+  and a day breakdown listing which games you played on any chosen day and for how long. Pick a day with the arrows or the date
+  box, or click a bar in the daily chart or a point on the timeline; the running session is included live.
 - Favorites, search, filters, and a grid/list library view.
 - **Ratings, notes, and tags.** Rate each game, write personal notes, and add tags. Each tag appears under
   Collections in the sidebar.
